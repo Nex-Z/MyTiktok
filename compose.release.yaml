@@ -14,6 +14,9 @@ services:
     environment:
       TZ: Asia/Hong_Kong
       MEDIA_ROOT: /media
+      MYTIKTOK_PASSWORD: ${MYTIKTOK_PASSWORD:-}
+      X_PROXY: ${X_PROXY:-}
+      BARK_SERVER: ${BARK_SERVER:-}
     volumes:
       - ./data:/data
       - ${MEDIA_PATH:-./media}:/media:rw

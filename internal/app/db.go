@@ -134,34 +134,43 @@ func migrateFolders(db *sql.DB) error {
 }
 
 type Source struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Root     string `json:"root"`
-	Interval int    `json:"intervalHours"`
-	LastScan int64  `json:"lastScan"`
+	CollectTasks int    `json:"collectTasks,omitempty"`
+	ID           int64  `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	Root         string `json:"root"`
+	Interval     int    `json:"intervalHours"`
+	LastScan     int64  `json:"lastScan"`
+}
+type clipOrigin struct {
+	Provider   string `json:"provider"`
+	Post       string `json:"post"`
+	Author     string `json:"author"`
+	Caption    string `json:"caption"`
+	Bookmarked int64  `json:"bookmarked"`
 }
 type Video struct {
-	MediaType  string  `json:"mediaType"`
-	Liked      bool    `json:"liked"`
-	SourceName string  `json:"sourceName"`
-	Folder     string  `json:"folder"`
-	FileKey    string  `json:"fileKey"`
-	ModifiedAt int64   `json:"modifiedAt"`
-	ID         int64   `json:"id"`
-	SourceID   int64   `json:"sourceId"`
-	Kind       string  `json:"kind"`
-	Title      string  `json:"title"`
-	Size       int64   `json:"size"`
-	Duration   float64 `json:"duration"`
-	Width      int     `json:"width"`
-	Height     int     `json:"height"`
-	Cover      string  `json:"cover"`
-	IndexedAt  int64   `json:"indexedAt"`
-	Available  bool    `json:"available"`
-	Hidden     bool    `json:"hidden"`
-	Favorite   bool    `json:"favorite"`
-	Position   float64 `json:"position"`
+	Origin     *clipOrigin `json:"origin,omitempty"`
+	MediaType  string      `json:"mediaType"`
+	Liked      bool        `json:"liked"`
+	SourceName string      `json:"sourceName"`
+	Folder     string      `json:"folder"`
+	FileKey    string      `json:"fileKey"`
+	ModifiedAt int64       `json:"modifiedAt"`
+	ID         int64       `json:"id"`
+	SourceID   int64       `json:"sourceId"`
+	Kind       string      `json:"kind"`
+	Title      string      `json:"title"`
+	Size       int64       `json:"size"`
+	Duration   float64     `json:"duration"`
+	Width      int         `json:"width"`
+	Height     int         `json:"height"`
+	Cover      string      `json:"cover"`
+	IndexedAt  int64       `json:"indexedAt"`
+	Available  bool        `json:"available"`
+	Hidden     bool        `json:"hidden"`
+	Favorite   bool        `json:"favorite"`
+	Position   float64     `json:"position"`
 }
 type Job struct {
 	ID         int64  `json:"id"`
@@ -179,7 +188,9 @@ func (a *App) source(id int64) (s Source, err error) {
 	return
 }
 func (a *App) sources() ([]Source, error) {
-	rows, err := a.db.Query(`SELECT id,name,kind,root,interval_hours,last_scan FROM sources ORDER BY id`)
+	rows, err := a.db.Query(`SELECT id,name,kind,root,interval_hours,last_scan,
+		(SELECT count(*) FROM collect_tasks WHERE source_id=s.id)
+		FROM sources s ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -187,7 +198,7 @@ func (a *App) sources() ([]Source, error) {
 	out := []Source{}
 	for rows.Next() {
 		var s Source
-		if err = rows.Scan(&s.ID, &s.Name, &s.Kind, &s.Root, &s.Interval, &s.LastScan); err != nil {
+		if err = rows.Scan(&s.ID, &s.Name, &s.Kind, &s.Root, &s.Interval, &s.LastScan, &s.CollectTasks); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

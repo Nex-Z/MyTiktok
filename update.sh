@@ -12,6 +12,8 @@ STAGING=$(mktemp -d "$DEPLOY_DIR/.update.XXXXXX")
 trap 'rm -f "$STAGING/image.tar.gz" "$STAGING/checksum" "$STAGING/compose.release.yaml"; rmdir "$STAGING" 2>/dev/null || true' EXIT
 BASE=https://github.com/Nex-Z/MyTiktok/releases/latest/download
 ASSET="mytiktok-linux-$ARCH.tar.gz"
+IMAGE=${IMAGE:-$(sed -n 's/^IMAGE=//p' .env | head -n 1 | tr -d '\r')}
+if [ "$IMAGE" = mytiktok:full ]; then ASSET="mytiktok-full-linux-$ARCH.tar.gz"; fi
 DOWNLOAD_PROXY=${DOWNLOAD_PROXY:-$(sed -n 's/^DOWNLOAD_PROXY=//p' .env | head -n 1 | tr -d '\r')}
 download() {
   if [ -n "$DOWNLOAD_PROXY" ]; then

@@ -16,19 +16,22 @@ import {
   ChevronRight,
   Maximize2,
   Folder,
+  BookmarkPlus,
 } from "lucide-react";
 import { api, type Video, type Feed, type Source } from "./api";
 import Admin from "./Admin";
 import Sync from "./Sync";
+import Collect from "./Collect";
 import Player from "./Player";
 import VideoCollection from "./VideoCollection";
 import BrowseFilters, { initialFilters, type Filters } from "./BrowseFilters";
 
 type BrowseTab = "likes" | "feed" | "favorites" | "history" | "explorer";
-type Tab = BrowseTab | "admin" | "sync";
+type Tab = BrowseTab | "admin" | "sync" | "collect";
 const titles = {
   likes: "喜欢",
   sync: "同步",
+  collect: "采集",
   feed: "随心看",
   favorites: "我的收藏",
   history: "最近观看",
@@ -69,7 +72,7 @@ export default function App() {
     lastNavigation = useRef(0),
     loadTrigger = useRef<HTMLDivElement>(null);
   const immersiveRef = useRef<HTMLDivElement>(null);
-  const browseTab: BrowseTab = tab === "admin" || tab === "sync" ? "feed" : tab;
+  const browseTab: BrowseTab = tab === "admin" || tab === "sync" || tab === "collect" ? "feed" : tab;
   const f = filters[browseTab];
   const notify = useCallback((message: string) => setToast(message), []);
   const change = (patch: Partial<Filters>) => {
@@ -149,7 +152,7 @@ export default function App() {
     setTotal(0);
     pending.current = false;
     const gen = ++generation.current;
-    if (tab === "admin" || tab === "sync") return;
+    if (tab === "admin" || tab === "sync" || tab === "collect") return;
     setBusy(true);
     const c = new AbortController();
     const timer = setTimeout(() => {
@@ -358,6 +361,7 @@ export default function App() {
             [
               { id: "feed", icon: Compass },
               { id: "likes", icon: UserRound },
+              { id: "collect", icon: BookmarkPlus },
               { id: "sync", icon: RefreshCw },
               { id: "admin", icon: HardDrive },
             ] as const
@@ -386,7 +390,9 @@ export default function App() {
         </div>
       </aside>
       <main inert={immersive}>
-        {tab === "sync" ? (
+        {tab === "collect" ? (
+          <Collect notify={notify} sources={sources} navigate={switchTab} />
+        ) : tab === "sync" ? (
           <Sync notify={notify} sources={sources} />
         ) : tab === "admin" ? (
           <Admin notify={notify} />

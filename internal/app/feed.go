@@ -15,10 +15,14 @@ type feedSession struct {
 	mode    string
 }
 
-const videoSelect = `SELECT v.id,v.source_id,s.kind,v.title,v.size,v.duration,v.width,v.height,v.cover,v.indexed_at,v.available,v.hidden,EXISTS(SELECT 1 FROM favorites f WHERE f.video_id=v.id),COALESCE(h.position,0),EXISTS(SELECT 1 FROM likes l WHERE l.video_id=v.id),s.name,v.folder,v.file_key,CASE WHEN v.modified>1000000000000 THEN v.modified/1000000000 ELSE v.modified END FROM videos v JOIN sources s ON s.id=v.source_id LEFT JOIN history h ON h.video_id=v.id `
+const videoSelect = `SELECT v.id,v.source_id,s.kind,v.title,v.size,v.duration,v.width,v.height,v.cover,v.indexed_at,v.available,v.hidden,EXISTS(SELECT 1 FROM favorites f WHERE f.video_id=v.id),COALESCE(h.position,0),EXISTS(SELECT 1 FROM likes l WHERE l.video_id=v.id),s.name,v.folder,v.file_key,CASE WHEN v.modified>1000000000000 THEN v.modified/1000000000 ELSE v.modified END,COALESCE(x.provider,''),COALESCE(x.post_id,''),COALESCE(x.author,''),COALESCE(x.caption,''),COALESCE(x.bookmarked,0) FROM videos v JOIN sources s ON s.id=v.source_id LEFT JOIN history h ON h.video_id=v.id LEFT JOIN collect_clips x ON x.source_id=v.source_id AND x.file_key=v.file_key `
 
 func scanVideo(row interface{ Scan(...any) error }) (v Video, e error) {
-	e = row.Scan(&v.ID, &v.SourceID, &v.Kind, &v.Title, &v.Size, &v.Duration, &v.Width, &v.Height, &v.Cover, &v.IndexedAt, &v.Available, &v.Hidden, &v.Favorite, &v.Position, &v.Liked, &v.SourceName, &v.Folder, &v.FileKey, &v.ModifiedAt)
+	var origin clipOrigin
+	e = row.Scan(&v.ID, &v.SourceID, &v.Kind, &v.Title, &v.Size, &v.Duration, &v.Width, &v.Height, &v.Cover, &v.IndexedAt, &v.Available, &v.Hidden, &v.Favorite, &v.Position, &v.Liked, &v.SourceName, &v.Folder, &v.FileKey, &v.ModifiedAt, &origin.Provider, &origin.Post, &origin.Author, &origin.Caption, &origin.Bookmarked)
+	if origin.Provider != "" {
+		v.Origin = &origin
+	}
 	v.MediaType = mediaType(v.Title)
 	if v.Cover != "" {
 		v.Cover = "/api/videos/" + itoa(v.ID) + "/cover"
@@ -86,8 +90,10 @@ func (a *App) feed(w http.ResponseWriter, r *http.Request) {
 				writeError(w, 400, "invalid_filter", "搜索词过长")
 				return
 			}
-			where += ` AND instr(lower(v.title),lower(?))>0`
-			args = append(args, query)
+			where += ` AND (instr(lower(v.title),lower(?))>0 OR EXISTS (
+				SELECT 1 FROM collect_clips c WHERE c.source_id=v.source_id AND c.file_key=v.file_key
+				AND instr(lower(c.caption||' @'||c.author),lower(?))>0))`
+			args = append(args, query, query)
 		}
 		if source := q.Get("sourceId"); source != "" {
 			id := intParam(source, 0)

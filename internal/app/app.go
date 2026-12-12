@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -17,23 +19,32 @@ import (
 	"time"
 )
 
-type Config struct{ DataDir, WebDir, MediaRoot string }
+type Config struct {
+	DataDir, WebDir, MediaRoot                    string
+	Password, CollectorPython, XProxy, BarkServer string
+}
 type App struct {
-	syncWait     func(context.Context, time.Duration) error
-	syncCancel   context.CancelFunc
-	syncRunID    int64
-	db           *sql.DB
-	cfg          Config
-	mu           sync.Mutex
-	cloud        *P115
-	qrs          map[string]*qrSession
-	feeds        map[string]*feedSession
-	pendingScan  map[int64]bool
-	running      map[int64]context.CancelFunc
-	wg           sync.WaitGroup
-	ctx          context.Context
-	cancel       context.CancelFunc
-	metadataGate chan struct{}
+	collectCancel context.CancelFunc
+	collectSource int64
+	collectRunID  int64
+	providers     map[string]*collectProvider
+	previews      map[int64]*collectionPreview
+	barkQueue     chan notice
+	syncWait      func(context.Context, time.Duration) error
+	syncCancel    context.CancelFunc
+	syncRunID     int64
+	db            *sql.DB
+	cfg           Config
+	mu            sync.Mutex
+	cloud         *P115
+	qrs           map[string]*qrSession
+	feeds         map[string]*feedSession
+	pendingScan   map[int64]bool
+	running       map[int64]context.CancelFunc
+	wg            sync.WaitGroup
+	ctx           context.Context
+	cancel        context.CancelFunc
+	metadataGate  chan struct{}
 }
 
 func New(cfg Config) (*App, error) {
@@ -41,13 +52,19 @@ func New(cfg Config) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err = db.Exec(syncSchema); err != nil {
+	if _, err = db.Exec(syncSchema); err == nil {
+		err = initCollections(db)
+	}
+	if err != nil {
 		db.Close()
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{db: db, cfg: cfg, qrs: map[string]*qrSession{}, feeds: map[string]*feedSession{}, pendingScan: make(map[int64]bool), running: map[int64]context.CancelFunc{}, ctx: ctx, cancel: cancel, metadataGate: make(chan struct{}, 1)}
 	var cookie string
+	a.providers = a.collectionProviders()
+	a.previews = make(map[int64]*collectionPreview)
+	a.barkQueue = make(chan notice, 32)
 	_ = db.QueryRow(`SELECT value FROM settings WHERE key='p115_cookie'`).Scan(&cookie)
 	if cookie != "" {
 		a.cloud = newP115(cookie)
@@ -66,6 +83,8 @@ func (a *App) Close() {
 }
 func (a *App) Start() {
 	a.wg.Add(1)
+	go a.notifier()
+	a.wg.Add(1)
 	go func() {
 		defer a.wg.Done()
 		t := time.NewTicker(time.Minute)
@@ -75,6 +94,7 @@ func (a *App) Start() {
 			case <-a.ctx.Done():
 				return
 			case <-t.C:
+				a.scheduleCollection()
 				tasks, e := a.syncTasks()
 				if e == nil {
 					for _, task := range tasks {
@@ -110,6 +130,8 @@ func (a *App) driver(s Source) (Storage, error) {
 func (a *App) Handler() http.Handler {
 	m := http.NewServeMux()
 	a.syncRoutes(m)
+	a.collectionRoutes(m)
+	a.barkRoutes(m)
 	m.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		jsonOK(w, map[string]any{"status": "ok", "version": "0.1.0"})
 	})
@@ -212,6 +234,15 @@ func (a *App) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		if a.cfg.Password != "" && r.URL.Path != "/api/health" {
+			user, pass, ok := r.BasicAuth()
+			got, want := sha256.Sum256([]byte(pass)), sha256.Sum256([]byte(a.cfg.Password))
+			if !ok || user != "admin" || subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="MyTiktok", charset="UTF-8"`)
+				writeError(w, 401, "unauthorized", "请登录 MyTiktok")
+				return
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
 			if origin := r.Header.Get("Origin"); origin != "" {

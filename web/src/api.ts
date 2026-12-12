@@ -1,4 +1,8 @@
+export const originalPost = (provider: string, post: string) =>
+  (provider === "x" || provider === "x-likes") && /^\d+$/.test(post) ? "https://x.com/i/status/" + post : undefined;
+
 export type Video = {
+  origin?: { provider: string; post: string; author: string; caption: string; bookmarked: number };
   mediaType?: "video" | "audio" | "image";
   sourceName: string;
   folder: string;
@@ -21,6 +25,7 @@ export type Video = {
   position: number;
 };
 export type Source = {
+  collectTasks?: number;
   id: number;
   name: string;
   kind: string;

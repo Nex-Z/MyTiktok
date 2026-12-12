@@ -18,7 +18,7 @@ ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/mytiktok ./cmd/mytiktok
 RUN mkdir -p /licenses/go && find /go/pkg/mod -type f -iname 'license*' -exec cp --parents {} /licenses/go/ \;
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=backend /out/mytiktok /app/mytiktok
@@ -30,3 +30,13 @@ ENV DATA_DIR=/data WEB_DIR=/app/web MEDIA_ROOT=/media LISTEN_ADDR=:8080 TZ=Asia/
 VOLUME ["/data"]
 EXPOSE 8080
 ENTRYPOINT ["/app/mytiktok"]
+
+FROM runtime AS full
+ARG GALLERY_DL_VERSION=1.32.22
+RUN apt-get update && apt-get install -y --no-install-recommends python3-venv && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/collector \
+    && /opt/collector/bin/pip install --no-cache-dir "gallery-dl==${GALLERY_DL_VERSION}" \
+    && /opt/collector/bin/python -I -c "from gallery_dl import extractor; assert extractor.find('https://x.com/i/bookmarks').subcategory == 'bookmark'; assert extractor.find('https://x.com/own_name/likes').subcategory == 'likes'"
+ENV COLLECTOR_PYTHON=/opt/collector/bin/python
+
+FROM runtime AS standard

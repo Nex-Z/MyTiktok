@@ -1,4 +1,4 @@
-import { dateLabel, sizeLabel, time, type Video } from "./api";
+import { dateLabel, sizeLabel, time, originalPost, type Video } from "./api";
 
 export default function VideoDetails({
   video: v,
@@ -7,10 +7,35 @@ export default function VideoDetails({
   video: Video;
   duration?: number;
 }) {
+  const origin = v.origin;
+  const link = origin && originalPost(origin.provider, origin.post);
   return (
     <div className="video-details">
       <h3>{v.title}</h3>
       <dl>
+        {origin && (
+          <div className="detail-path x-origin">
+            <dt>
+              {origin.provider.toUpperCase()} 原帖
+              {origin.bookmarked ? " · " + dateLabel(origin.bookmarked) : ""}
+            </dt>
+            <dd>
+              {link ? (
+                <a
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  @{origin.author} · 查看原帖 ↗
+                </a>
+              ) : (
+                "@" + origin.author
+              )}
+              {origin.caption && <p>{origin.caption}</p>}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>媒体源</dt>
           <dd>

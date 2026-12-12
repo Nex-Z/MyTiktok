@@ -30,7 +30,11 @@ func main() {
 		}
 		return
 	}
-	a, err := app.New(app.Config{DataDir: env("DATA_DIR", "data"), WebDir: env("WEB_DIR", "web/dist"), MediaRoot: env("MEDIA_ROOT", "/media")})
+	a, err := app.New(app.Config{
+		DataDir: env("DATA_DIR", "data"), WebDir: env("WEB_DIR", "web/dist"), MediaRoot: env("MEDIA_ROOT", "/media"),
+		Password: os.Getenv("MYTIKTOK_PASSWORD"), CollectorPython: os.Getenv("COLLECTOR_PYTHON"), XProxy: os.Getenv("X_PROXY"),
+		BarkServer: os.Getenv("BARK_SERVER"),
+	})
 	if err != nil {
 		log.Fatal(err)
 	}

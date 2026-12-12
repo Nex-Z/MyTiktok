@@ -18,6 +18,7 @@ jobs:
     strategy:
       matrix:
         arch: [amd64, arm64]
+        variant: [standard, full]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3
@@ -26,18 +27,22 @@ jobs:
         with:
           context: .
           platforms: linux/${{ matrix.arch }}
-          tags: mytiktok:latest
+          target: ${{ matrix.variant }}
+          tags: mytiktok:${{ matrix.variant == 'full' && 'full' || 'latest' }}
           outputs: type=docker,dest=/tmp/image.tar
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.arch }}-${{ matrix.variant }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}-${{ matrix.variant }}
       - env:
           GH_TOKEN: ${{ github.token }}
           ARCH: ${{ matrix.arch }}
+          VARIANT: ${{ matrix.variant }}
         run: |
           gzip -1 /tmp/image.tar
-          mv /tmp/image.tar.gz "mytiktok-linux-$ARCH.tar.gz"
-          sha256sum "mytiktok-linux-$ARCH.tar.gz" > "mytiktok-linux-$ARCH.tar.gz.sha256"
-          gh release upload "$GITHUB_REF_NAME" "mytiktok-linux-$ARCH.tar.gz" "mytiktok-linux-$ARCH.tar.gz.sha256" --clobber
+          asset="mytiktok-linux-$ARCH.tar.gz"
+          if [ "$VARIANT" = full ]; then asset="mytiktok-full-linux-$ARCH.tar.gz"; fi
+          mv /tmp/image.tar.gz "$asset"
+          sha256sum "$asset" > "$asset.sha256"
+          gh release upload "$GITHUB_REF_NAME" "$asset" "$asset.sha256" --clobber
   publish:
     needs: image
     runs-on: ubuntu-latest

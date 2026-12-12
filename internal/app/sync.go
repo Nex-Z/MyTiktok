@@ -233,6 +233,11 @@ func (a *App) startSync(id int64) (int64, error) {
 			}
 		}
 		_, _ = a.db.Exec(`UPDATE sync_runs SET status=?,message=?,current_file='',finished_at=unixepoch() WHERE id=?`, status, msg, run)
+		if errors.Is(e, errAuth) {
+			a.notify(notice{"auth", "115", "115 登录失效，请在设置中重新连接。"})
+		} else if status == "failed" || status == "partial" {
+			a.notify(notice{"sync", itoa(t.ID), "115 同步任务 #" + itoa(t.ID) + " 未全部完成，请查看同步记录。"})
+		}
 		a.mu.Lock()
 		a.syncCancel = nil
 		a.syncRunID = 0
@@ -305,6 +310,10 @@ func (a *App) copyTree(ctx context.Context, root, target string, run int64, p sy
 				return e
 			}
 			for _, entry := range page.Entries {
+				// Never upload an unfinished collection, including leftovers after a restart.
+				if !entry.Dir && isCollectTemp(entry.Name) {
+					continue
+				}
 				if e = ctx.Err(); e != nil {
 					return e
 				}

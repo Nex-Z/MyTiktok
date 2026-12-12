@@ -100,14 +100,23 @@ func (a *App) updateSource(w http.ResponseWriter, r *http.Request) {
 func (a *App) deleteSource(w http.ResponseWriter, r *http.Request) {
 	id := pathID(r)
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	_, busy := a.running[id]
-	if busy || a.syncCancel != nil {
-		a.mu.Unlock()
-		writeError(w, 409, "scan_running", "请先取消正在运行的扫描或同步，并等待任务结束")
+	if busy || a.syncCancel != nil || (a.collectCancel != nil && a.collectSource == id) {
+		writeError(w, 409, "scan_running", "请先取消正在运行的扫描、采集或同步，并等待任务结束")
+		return
+	}
+	// setCollection holds the same lock. A paused task still owns its encrypted login.
+	var inUse bool
+	if e := a.db.QueryRow("SELECT EXISTS(SELECT 1 FROM collect_tasks WHERE source_id=?)", id).Scan(&inUse); e != nil {
+		fail(w, e)
+		return
+	}
+	if inUse {
+		writeError(w, 409, "source_in_use", "此媒体源仍有采集任务。请先到「采集」编辑任务，更换保存位置后再移除。")
 		return
 	}
 	_, e := a.db.Exec(`DELETE FROM sources WHERE id=?`, id)
-	a.mu.Unlock()
 	if e != nil {
 		fail(w, e)
 		return

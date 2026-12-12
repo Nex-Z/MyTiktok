@@ -57,6 +57,7 @@ func (a *App) startScanLocked(sourceID int64) (int64, error) {
 				message = "扫描已取消"
 			} else if errors.Is(e, errAuth) {
 				message = errAuth.Error()
+				a.notify(notice{"auth", "115", "115 登录失效，请在设置中重新连接。"})
 			} else if errors.Is(e, errRate) {
 				message = errRate.Error()
 			}

@@ -2,7 +2,9 @@
 
 适合 NAS 自用的媒体库：本地目录与 115 云盘统一浏览，支持视频、音频、静态图片、搜索筛选、喜欢、收藏、观看记录及本地到 115 的定时同步。
 
-Go + SQLite + React，单容器部署，局域网／VPN 内免登录。FFmpeg 用于时长、尺寸和封面提取，不做实时转码。所有能访问页面的人均可管理媒体库。
+Go + SQLite + React，单容器部署。默认在可信局域网或 VPN 内免登录。可设置 `MYTIKTOK_PASSWORD` 保护整站，用户名为 `admin`。所有能访问页面的人均可管理媒体库。FFmpeg 用于时长、尺寸和封面提取，不做实时转码。
+
+完整版支持采集 X 书签、指定书签文件夹和本人点过喜欢的视频。可以按账号或列表定时采集，也可以先预览再勾选。同一媒体源内跨列表去重，下载后用现有同步任务备份到 115。采集记录提供封面和文件明细，可选 Bark 故障通知。[查看安装、配置和故障处理](docs/X-BOOKMARKS.md)。
 
 ## NAS 使用发布产物部署
 
@@ -61,7 +63,7 @@ sh update.sh
 
 ## 从源码运行
 
-依赖 Go 1.26、Node 24、FFmpeg/ffprobe。
+依赖 Go 1.26、Node 24、FFmpeg/ffprobe。源码版 Compose 默认构建完整版，设 `BUILD_TARGET=standard` 可关闭 Python 采集组件。直接使用 Go 运行时，需要单独配置采集环境。
 
 ```sh
 cd web && npm ci && npm run build && cd ..

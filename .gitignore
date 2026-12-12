@@ -1,5 +1,12 @@
 /data/
 /media/
+/backups/
+/releases/
+cookies.txt
+cookies.json
+.xcollect-*.part
+.venv/
+__pycache__/
 .env
 /web/node_modules/
 /web/dist/

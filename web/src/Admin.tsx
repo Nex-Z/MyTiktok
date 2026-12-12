@@ -1,6 +1,8 @@
+import BarkSettings from "./BarkSettings";
 import UploadFields from "./UploadFields";
 import { useCallback, useEffect, useState } from "react";
 import {
+  Bell,
   Cloud,
   HardDrive,
   Plus,
@@ -27,6 +29,7 @@ const labels: Record<string, string> = {
   interrupted: "已中断",
 };
 export default function Admin({ notify }: { notify: (s: string) => void }) {
+  const [showBark, setShowBark] = useState(false);
   const [sources, setSources] = useState<Source[]>([]),
     [jobs, setJobs] = useState<Job[]>([]),
     [error, setError] = useState(""),
@@ -271,6 +274,24 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
         <section className="admin-section">
           <div className="section-title">
             <div>
+              <h2>
+                <Bell size={18} /> Bark 通知
+              </h2>
+              <p>接收登录异常、采集失败和 115 同步失败提醒。</p>
+            </div>
+            <button className="secondary" onClick={() => setShowBark(true)}>
+              配置通知
+            </button>
+          </div>
+          {showBark && (
+            <div className="collect">
+              <BarkSettings close={() => setShowBark(false)} />
+            </div>
+          )}
+        </section>
+        <section className="admin-section">
+          <div className="section-title">
+            <div>
               <h2>扫描任务</h2>
               <p>定时与手动扫描的执行记录。</p>
             </div>
@@ -414,6 +435,9 @@ function SourceRow({
           <span>{s.kind === "local" ? "LOCAL" : "115"}</span>
         </h3>
         <p>{s.root}</p>
+        {!!s.collectTasks && (
+          <p>关联 {s.collectTasks} 个采集任务，移除前请先在「采集」更换保存位置。</p>
+        )}
         {edit ? (
           <form
             className="edit-source"
@@ -489,6 +513,8 @@ function SourceRow({
         <button
           className="icon-button danger"
           aria-label={`删除 ${s.name}`}
+          disabled={!!s.collectTasks}
+          title={s.collectTasks ? "请先在「采集」更换任务的保存位置" : undefined}
           onClick={() => {
             if (
               confirm(

@@ -1,6 +1,15 @@
 .git
 data
 media
+backups
+releases
+**/cookies.txt
+**/cookies.json
+**/*.key
+**/*.pem
+**/.xcollect-*.part
+**/.venv
+**/__pycache__
 artifacts
 web/node_modules
 web/dist
