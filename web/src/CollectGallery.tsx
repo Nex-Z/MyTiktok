@@ -1,3 +1,4 @@
+import {useBackLayer} from "./useNavigation";
 import { useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -79,6 +80,7 @@ function ClipViewer({
   const index = items.findIndex((c) => c.id === id);
   const clip = items[index];
   const visible = !!clip;
+  useBackLayer(visible,()=>setId(0));
   const [error, setError] = useState(0);
   useEffect(() => {
     const dialog = ref.current;

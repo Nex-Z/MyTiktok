@@ -1,3 +1,4 @@
+import Modal from "./Modal";
 import BarkSettings from "./BarkSettings";
 import UploadFields from "./UploadFields";
 import { useCallback, useEffect, useState } from "react";
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   ScanLine,
   Trash2,
+  MoreHorizontal,
   Square,
   Check,
   Eye,
@@ -28,12 +30,37 @@ const labels: Record<string, string> = {
   canceled: "已取消",
   interrupted: "已中断",
 };
-export default function Admin({ notify }: { notify: (s: string) => void }) {
+export default function Admin({
+  notify,
+  setup,
+  browse,
+  invalidate,
+}: {
+  notify: (s: string) => void;
+  setup?: "source" | "cloud";
+  invalidate: () => void;
+  browse: (sourceId: number) => void;
+}) {
+  const [resumeCloud, setResumeCloud] = useState(false);
+  const connect = () => {
+    setAdding(null);
+    setResumeCloud(true);
+    requestAnimationFrame(() =>
+      document.getElementById("cloud")?.scrollIntoView({ block: "center" }),
+    );
+  };
+  useEffect(() => {
+    if (setup === "cloud")
+      document.getElementById("cloud")?.scrollIntoView({ block: "center" });
+  }, [setup]);
+
   const [showBark, setShowBark] = useState(false);
   const [sources, setSources] = useState<Source[]>([]),
     [jobs, setJobs] = useState<Job[]>([]),
     [error, setError] = useState(""),
-    [adding, setAdding] = useState<"source" | "upload" | null>(null),
+    [adding, setAdding] = useState<"source" | "upload" | "cloud" | null>(
+      setup === "source" ? "source" : null,
+    ),
     [connected, setConnected] = useState(false),
     [checking, setChecking] = useState(false),
     [cookie, setCookie] = useState(""),
@@ -43,6 +70,12 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
     [hiddenNext, setHiddenNext] = useState(""),
     [showHidden, setShowHidden] = useState(false),
     [connectBusy, setConnectBusy] = useState(false);
+  useEffect(() => {
+    if (resumeCloud && connected) {
+      setResumeCloud(false);
+      setAdding("cloud");
+    }
+  }, [resumeCloud, connected]);
   const refresh = useCallback(async () => {
     try {
       const [s, j] = await Promise.all([
@@ -106,6 +139,7 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
   const action = async (f: () => Promise<unknown>, message?: string) => {
     try {
       await f();
+      invalidate();
       await refresh();
       if (message) notify(message);
     } catch (e) {
@@ -128,8 +162,7 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
     <div className="admin">
       <header className="topbar">
         <div>
-          <div className="eyebrow">CONNECTED TO YOUR COLLECTION</div>
-          <h1>媒体源</h1>
+          <h1>设置</h1>
         </div>
         <button className="primary" onClick={() => setAdding("source")}>
           <Plus size={18} />
@@ -146,18 +179,22 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
           <div className="section-title">
             <div>
               <h2>
-                你的目录{" "}
-                <span>{sources.length.toString().padStart(2, "0")}</span>
+                媒体源 <span>{sources.length.toString().padStart(2, "0")}</span>
               </h2>
-              <p>扫描选中的目录，视频会自动加入媒体库。</p>
+              <p>扫描后自动收录视频、音频和图片。</p>
             </div>
-            <button className="secondary" onClick={() => setAdding("upload")}>上传音视频</button>
+            <button className="secondary" onClick={() => setAdding("upload")}>
+              上传音视频
+            </button>
           </div>
           {sources.length === 0 ? (
             <div className="empty-source">
               <Folder size={28} />
               <span>还没有媒体源</span>
-              <button className="text-button" onClick={() => setAdding("source")}>
+              <button
+                className="text-button"
+                onClick={() => setAdding("source")}
+              >
                 添加第一个目录 →
               </button>
             </div>
@@ -166,13 +203,14 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
               <SourceRow
                 key={s.id}
                 source={s}
+                browse={browse}
                 job={jobs.find((j) => j.sourceId === s.id)}
                 action={action}
               />
             ))
           )}
         </section>
-        <section className="admin-section">
+        <section className="admin-section" id="cloud">
           <div className="section-title">
             <div>
               <h2>
@@ -343,7 +381,7 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
         <section className="admin-section">
           <div className="section-title">
             <div>
-              <h2>已隐藏的视频</h2>
+              <h2>已隐藏的媒体</h2>
               <p>恢复后重新出现在媒体库，收藏与观看记录会保留。</p>
             </div>
             <button
@@ -358,7 +396,7 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
           {showHidden && (
             <>
               {hidden.length === 0 && (
-                <p className="muted-line">没有隐藏的视频</p>
+                <p className="muted-line">没有隐藏的媒体</p>
               )}
               {hidden.map((v) => (
                 <div className="hidden-row" key={v.id}>
@@ -371,7 +409,7 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
                           value: false,
                         });
                         setHidden((rows) => rows.filter((x) => x.id !== v.id));
-                      }, "视频已恢复")
+                      }, "媒体已恢复")
                     }
                   >
                     <Eye size={16} />
@@ -390,21 +428,23 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
             </>
           )}
         </section>
-        <footer className="admin-footer">
-          MyTiktok / 私有部署 · 局域网免登录
-        </footer>
       </div>
       {adding && (
         <MediaDialog
+          cloud={adding === "cloud"}
+          connect={connect}
           upload={adding === "upload"}
           connected={connected}
-          onClose={() => setAdding(null)}
+          onClose={() => {
+            if (adding === "upload") invalidate();
+            setAdding(null);
+          }}
           onSaved={() => {
+            invalidate();
             setAdding(null);
             void refresh();
             notify("媒体源已添加，正在首次扫描");
           }}
-          notify={notify}
         />
       )}
     </div>
@@ -412,14 +452,17 @@ export default function Admin({ notify }: { notify: (s: string) => void }) {
 }
 
 function SourceRow({
+  browse,
   source: s,
   job,
   action,
 }: {
+  browse: (sourceId: number) => void;
   source: Source;
   job?: Job;
   action: (f: () => Promise<unknown>, msg?: string) => Promise<void>;
 }) {
+  const [more, setMore] = useState(false);
   const [edit, setEdit] = useState(false),
     [name, setName] = useState(s.name),
     [interval, setInterval] = useState(s.intervalHours);
@@ -432,11 +475,18 @@ function SourceRow({
       <div className="source-info">
         <h3>
           {s.name}
-          <span>{s.kind === "local" ? "LOCAL" : "115"}</span>
+          <span>{s.kind === "local" ? "本地" : "115"}</span>
         </h3>
         <p>{s.root}</p>
+        {job && (
+          <p className="scan-state">
+            {labels[job.status] || job.status} · 已扫描 {job.scanned} 项
+          </p>
+        )}
         {!!s.collectTasks && (
-          <p>关联 {s.collectTasks} 个采集任务，移除前请先在「采集」更换保存位置。</p>
+          <p>
+            关联 {s.collectTasks} 个采集任务，移除前请先在「采集」更换保存位置。
+          </p>
         )}
         {edit ? (
           <form
@@ -492,7 +542,23 @@ function SourceRow({
         )}
       </div>
       <div className="source-actions">
- <button className="secondary" disabled={!!busy} onClick={() => void action(() => api(`/sources/${s.id}/metadata`, "POST"), "元数据补全已启动")}>补全时长与封面</button>
+        {job?.status === "completed" && (
+          <button className="text-button" onClick={() => browse(s.id)}>
+            浏览
+          </button>
+        )}
+        <button
+          className="secondary"
+          disabled={!!busy}
+          onClick={() =>
+            void action(
+              () => api(`/sources/${s.id}/metadata`, "POST"),
+              "元数据补全已启动",
+            )
+          }
+        >
+          补全时长与封面
+        </button>
         <button
           className="secondary"
           disabled={!!busy}
@@ -511,43 +577,74 @@ function SourceRow({
           {busy ? "扫描中" : "扫描"}
         </button>
         <button
-          className="icon-button danger"
-          aria-label={`删除 ${s.name}`}
-          disabled={!!s.collectTasks}
-          title={s.collectTasks ? "请先在「采集」更换任务的保存位置" : undefined}
-          onClick={() => {
-            if (
-              confirm(
-                `移除「${s.name}」及其索引、喜欢、收藏、观看记录、同步任务和同步记录？真实文件不会删除。`,
-              )
-            )
-              void action(
-                () => api(`/sources/${s.id}`, "DELETE"),
-                "媒体源已移除",
-              );
-          }}
+          className="icon-button"
+          aria-label={"更多操作 " + s.name}
+          onClick={() => setMore(true)}
         >
-          <Trash2 size={17} />
+          <MoreHorizontal size={19} />
         </button>
+        {more && (
+          <Modal label="管理媒体源" close={() => setMore(false)}>
+            <div className="section-title">
+              <h2>{s.name}</h2>
+              <button
+                className="icon-button"
+                onClick={() => setMore(false)}
+                aria-label="关闭"
+              >
+                <X />
+              </button>
+            </div>
+            <p className="sync-rule">
+              {s.collectTasks
+                ? "请先更改关联采集任务的保存位置。"
+                : "移除会清空此源的索引、喜欢、收藏、观看记录和同步任务。磁盘原文件会保留。"}
+            </p>
+            <button
+              className="secondary danger"
+              aria-label={`删除 ${s.name}`}
+              disabled={!!s.collectTasks}
+              title={
+                s.collectTasks ? "请先在「采集」更换任务的保存位置" : undefined
+              }
+              onClick={() => {
+                if (
+                  confirm(
+                    `移除「${s.name}」及其索引、喜欢、收藏、观看记录、同步任务和同步记录？真实文件不会删除。`,
+                  )
+                )
+                  void action(
+                    () => api(`/sources/${s.id}`, "DELETE"),
+                    "媒体源已移除",
+                  );
+              }}
+            >
+              <Trash2 size={17} />
+              移除媒体源
+            </button>
+          </Modal>
+        )}
       </div>
     </div>
   );
 }
 
 function MediaDialog({
+  cloud,
+  connect,
   upload,
   connected,
   onClose,
   onSaved,
-  notify,
 }: {
+  cloud: boolean;
+  connect: () => void;
   upload: boolean;
   connected: boolean;
   onClose: () => void;
   onSaved: () => void;
-  notify: (s: string) => void;
 }) {
-  const [kind, setKind] = useState("local"),
+  const [kind, setKind] = useState(cloud ? "p115" : "local"),
     [name, setName] = useState(""),
     [root, setRoot] = useState(""),
     [interval, setInterval] = useState(6),
@@ -559,10 +656,25 @@ function MediaDialog({
     [loading, setLoading] = useState(false),
     [saving, setSaving] = useState(false),
     [error, setError] = useState("");
+  const [saveError, setSaveError] = useState("");
+  const [queued, setQueued] = useState(false);
+  const dismiss = () => {
+    if (
+      (queued || name.trim()) &&
+      !confirm(
+        queued
+          ? "关闭后将清空待上传列表，确认关闭？"
+          : "放弃尚未添加的媒体源？",
+      )
+    )
+      return false;
+    onClose();
+  };
   const title = upload ? "上传音视频" : "添加媒体源";
   const key = stack[stack.length - 1].key;
   useEffect(() => {
     let stopped = false;
+    if (kind === "p115" && !connected) return;
     setLoading(true);
     setError("");
     setRoot("");
@@ -589,7 +701,7 @@ function MediaDialog({
     return () => {
       stopped = true;
     };
-  }, [kind, key]);
+  }, [kind, key, connected]);
   const changeKind = (k: string) => {
     setKind(k);
     setStack([
@@ -601,56 +713,57 @@ function MediaDialog({
     setRoot("");
   };
   return (
-    <div
-      className="modal-backdrop"
-      onClick={(e) => {
-        if (!saving && e.target === e.currentTarget) onClose();
-      }}
-    >
-      <section
-        className="modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-      >
-        <div className="section-title">
-          <h2>{title}</h2>
-          <button className="icon-button" disabled={saving} onClick={onClose} aria-label="关闭">
-            <X />
-          </button>
-        </div>
-        <fieldset className="media-dialog-fields" disabled={saving}>
-        {!upload && <div className="segmented">
-          <button
-            className={kind === "local" ? "selected" : ""}
-            onClick={() => changeKind("local")}
-          >
-            <HardDrive size={17} />
-            本地目录
-          </button>
-          <button
-            className={kind === "p115" ? "selected" : ""}
-            onClick={() => changeKind("p115")}
-          >
-            <Cloud size={17} />
-            115 云盘
-          </button>
-        </div>
-        }
+    <Modal label={title} busy={saving} close={dismiss}>
+      <div className="section-title">
+        <h2>{title}</h2>
+        <button
+          className="icon-button"
+          disabled={saving}
+          onClick={dismiss}
+          aria-label="关闭"
+        >
+          <X />
+        </button>
+      </div>
+      <fieldset className="media-dialog-fields" disabled={saving}>
+        {!upload && (
+          <div className="segmented">
+            <button
+              className={kind === "local" ? "selected" : ""}
+              onClick={() => changeKind("local")}
+            >
+              <HardDrive size={17} />
+              本地目录
+            </button>
+            <button
+              className={kind === "p115" ? "selected" : ""}
+              onClick={() => changeKind("p115")}
+            >
+              <Cloud size={17} />
+              115 云盘
+            </button>
+          </div>
+        )}
         {kind === "p115" && !connected ? (
-          <p className="error-banner">请先关闭窗口并连接 115 账号。</p>
+          <div className="cloud-onboard">
+            <p>连接后将自动返回目录选择。</p>
+            <button className="primary" onClick={connect}>
+              连接 115 云盘
+            </button>
+          </div>
         ) : (
           <>
-            {!upload && <label className="field">
-              名称
-              <input
-                placeholder="例如：旅行片段"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                maxLength={120}
-              />
-            </label>
-            }
+            {!upload && (
+              <label className="field">
+                名称
+                <input
+                  placeholder="例如：旅行片段"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  maxLength={120}
+                />
+              </label>
+            )}
             <div className="directory-browser">
               <header>
                 <button
@@ -694,7 +807,7 @@ function MediaDialog({
                           setEntries((v) => [...v, ...p.entries]);
                           setNext(p.next);
                         } catch (e) {
-                          notify((e as Error).message);
+                          setSaveError((e as Error).message);
                         }
                       }}
                     >
@@ -708,44 +821,63 @@ function MediaDialog({
               <Check size={14} />
               选中当前目录：{root || "—"}
             </p>
-            {upload ? <UploadFields directory={key} ready={!!root && !loading} setSaving={setSaving} enter={name => setStack([...stack, {key: [key,name].filter(Boolean).join("/"), name}])} /> : <>
-            <label className="field">
-              扫描间隔（小时，0 表示关闭）
-              <input
-                type="number"
-                min="0"
-                max="8760"
-                value={interval}
-                onChange={(e) => setInterval(Number(e.target.value))}
-              />
-            </label>
-            <button
-              className="primary full"
-              disabled={!root || !name.trim() || saving}
-              onClick={async () => {
-                setSaving(true);
-                try {
-                  await api("/sources", "POST", {
-                    name,
-                    kind,
-                    root,
-                    intervalHours: interval,
-                  });
-                  onSaved();
-                } catch (e) {
-                  notify((e as Error).message);
-                } finally {
-                  setSaving(false);
+            {upload ? (
+              <UploadFields
+                queueChanged={setQueued}
+                directory={key}
+                ready={!!root && !loading}
+                setSaving={setSaving}
+                enter={(name) =>
+                  setStack([
+                    ...stack,
+                    { key: [key, name].filter(Boolean).join("/"), name },
+                  ])
                 }
-              }}
-            >
-              {saving ? "正在添加" : "添加选中目录"}
-            </button>
-            </>}
+              />
+            ) : (
+              <>
+                <label className="field">
+                  扫描间隔（小时，0 表示关闭）
+                  <input
+                    type="number"
+                    min="0"
+                    max="8760"
+                    value={interval}
+                    onChange={(e) => setInterval(Number(e.target.value))}
+                  />
+                </label>
+                {saveError && (
+                  <p className="error-banner" role="alert">
+                    {saveError}
+                  </p>
+                )}
+                <button
+                  className="primary full"
+                  disabled={!root || !name.trim() || saving}
+                  onClick={async () => {
+                    setSaving(true);
+                    try {
+                      await api("/sources", "POST", {
+                        name,
+                        kind,
+                        root,
+                        intervalHours: interval,
+                      });
+                      onSaved();
+                    } catch (e) {
+                      setSaveError((e as Error).message);
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                >
+                  {saving ? "正在添加" : "添加选中目录"}
+                </button>
+              </>
+            )}
           </>
         )}
-        </fieldset>
-      </section>
-    </div>
+      </fieldset>
+    </Modal>
   );
 }

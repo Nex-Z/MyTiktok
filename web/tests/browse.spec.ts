@@ -38,26 +38,36 @@ test("search, filters, indexed folders and quick preview", async ({
 }, info) => {
   const source = await seed(request);
   await page.goto("/");
-  await page.getByRole("button", { name: "检索视频" }).click();
+  await page.getByRole("button", { name: "搜索媒体" }).click();
   for (const tab of ["首页", "我的收藏", "最近观看"]) {
     if (tab === "我的收藏")
       await page.getByRole("button", { name: "我的", exact: true }).click();
-    await page.getByRole("button", { name: tab, exact: true }).click();
-    await page.getByRole("textbox", { name: "搜索视频" }).fill("Ocean walk");
+    if (tab !== "首页")
+      await page.getByRole("button", { name: tab, exact: true }).click();
+    await page.getByRole("textbox", { name: "搜索媒体" }).fill("Ocean walk");
     await expect(page.locator(".video-card")).toHaveCount(1);
-    if (tab === "首页")
-      await page.getByRole("button", { name: "筛选视频" }).click();
+    await page.getByRole("button", { name: "筛选媒体" }).click();
     await page.getByLabel("画幅筛选").selectOption("landscape");
-    await expect(page.getByText("没有匹配的视频")).toBeVisible();
+    await expect(page.getByText("没有匹配的媒体")).toBeVisible();
     await page.getByLabel("画幅筛选").selectOption("portrait");
     await expect(page.locator(".video-card")).toHaveCount(1);
     await page.getByLabel("时长筛选").selectOption("long");
-    await expect(page.getByText("没有匹配的视频")).toBeVisible();
+    await expect(page.getByText("没有匹配的媒体")).toBeVisible();
     await page.getByLabel("时长筛选").selectOption("short");
+    await page.getByRole("button", { name: "查看结果" }).click();
     await expect(page.locator(".video-card")).toHaveCount(1);
   }
   await page.getByRole("button", { name: "文件速览", exact: true }).click();
-  await page.getByLabel("媒体源筛选").selectOption(String(source.id));
+  await expect(page.locator(".video-card")).toHaveCount(4);
+  expect(
+    (await page.locator(".video-card").first().boundingBox())!.y,
+  ).toBeLessThanOrEqual(info.project.name === "desktop" ? 200 : 220);
+  if (info.project.name === "desktop")
+    await page
+      .locator(".folder-sidebar")
+      .getByRole("button", { name: "浏览测试" })
+      .click();
+  else await page.getByLabel("媒体源筛选").selectOption(String(source.id));
   await expect(page.locator(".folder-grid")).toContainText("旅行");
   await expect(page.locator(".video-card")).toHaveCount(3);
   await page
@@ -82,16 +92,16 @@ test("search, filters, indexed folders and quick preview", async ({
       path: "../artifacts/desktop-explorer-v2.png",
       fullPage: true,
     });
-    await page.getByRole("button", { name: "进入竖屏播放" }).click();
+    await page.getByRole("button", { name: "打开播放器" }).click();
   } else {
     await expect(
-      page.getByRole("dialog", { name: "竖屏刷视频" }),
+      page.getByRole("dialog", { name: "媒体播放器" }),
     ).toBeVisible();
   }
   await expect(
     page.locator(".immersive-view .video-shell video"),
   ).toBeVisible();
-  await page.getByRole("button", { name: "退出刷视频" }).click();
+  await page.getByRole("button", { name: "返回列表" }).click();
   await expect(page.locator(".file-row")).toHaveCount(1);
   expect(
     await page.evaluate(
@@ -107,8 +117,8 @@ test("long press opens information, movement cancels it, exit stops playback", a
 }, info) => {
   const source = await seed(request);
   await page.goto("/");
-  if (await page.getByRole("button", { name: "检索视频" }).isVisible())
-    await page.getByRole("button", { name: "检索视频" }).click();
+  if (await page.getByRole("button", { name: "搜索媒体" }).isVisible())
+    await page.getByRole("button", { name: "搜索媒体" }).click();
   await page.locator(".video-open").first().click();
   const shell = page.locator(".immersive-view .video-shell");
   const video = shell.locator("video");
@@ -172,9 +182,49 @@ test("long press opens information, movement cancels it, exit stops playback", a
     target.dispatchEvent(e);
   });
   await expect(video).not.toHaveAttribute("src", first!);
-  await page.getByRole("button", { name: "退出刷视频" }).click();
+  await page.getByRole("button", { name: "返回列表" }).click();
   await expect(page.locator("video")).toHaveCount(0);
   await request.delete(`/api/sources/${source.id}`);
+});
+
+test("portrait details stay visible and follow the current video on desktop", async ({
+  page,
+  request,
+}, info) => {
+  await seed(request);
+  await page.route("**/api/feed?*", async (route) => {
+    const data = await (await route.fetch()).json();
+    const items = data.items.filter((item: { title: string }) =>
+      ["Ocean walk.mp4", "Nested ocean.mp4"].includes(item.title),
+    );
+    await route.fulfill({ json: { items, total: items.length, next: "" } });
+  });
+  const desktop = info.project.name === "desktop";
+  if (desktop) await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto("/");
+  const frame = page.locator(".home-player .video-shell");
+  const details = page.locator(".home-player .desktop-video-details");
+  await expect(frame).toBeVisible();
+  if (desktop) {
+    await expect(details.getByText("所在目录")).toBeInViewport();
+    const box = (await frame.boundingBox())!;
+    expect(box.height).toBeGreaterThanOrEqual(648);
+    expect((await details.boundingBox())!.x).toBeGreaterThan(box.x + box.width);
+    const before = await details.locator("h3").innerText();
+    await page.getByRole("button", { name: "下一条", exact: true }).click();
+    await expect(details.locator("h3")).not.toHaveText(before);
+    await expect(details.locator("h3")).toHaveText(
+      await frame.locator("h2").innerText(),
+    );
+    await page.getByRole("button", { name: "切换全屏" }).click();
+    await expect(details).toBeHidden();
+    await page.evaluate(() => document.exitFullscreen());
+    await expect(details).toBeVisible();
+  } else {
+    await expect(details).toBeHidden();
+    await page.getByRole("button", { name: "视频信息", exact: true }).click();
+    await expect(page.getByRole("dialog")).toContainText("所在目录");
+  }
 });
 
 test("Douyin home: independent likes, mute, center pause and fullscreen", async ({
@@ -195,7 +245,9 @@ test("Douyin home: independent likes, mute, center pause and fullscreen", async 
     page.getByRole("button", { name: "取消喜欢", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "开启声音", exact: true }).click();
-  await expect(page.locator(".mute-action")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "静音", exact: true }),
+  ).toBeVisible();
   await video.click({ position: { x: 100, y: 180 } });
   await expect(page.getByRole("button", { name: "继续播放" })).toBeVisible();
   await expect
@@ -224,6 +276,9 @@ test("sync task creation, schedule toggle and paginated cloud selection", async 
   request,
 }, info) => {
   const source = await seed(request);
+  await page.route("**/api/p115/status", (r) =>
+    r.fulfill({ json: { connected: true } }),
+  );
   await page.route("**/api/directories?kind=p115*", (route) => {
     const url = new URL(route.request().url());
     return route.fulfill({
@@ -357,9 +412,10 @@ test("audio, static image and pinch zoom reset", async ({
       })
       .toBe("completed");
     await page.goto("/");
-    await page.getByRole("button", { name: "检索视频", exact: true }).click();
-    await page.getByRole("button", { name: "筛选视频" }).click();
+    await page.getByRole("button", { name: "搜索媒体", exact: true }).click();
+    await page.getByRole("button", { name: "筛选媒体" }).click();
     await page.getByLabel("媒体类型", { exact: true }).selectOption("audio");
+    await page.getByRole("button", { name: "查看结果" }).click();
     await expect(page.locator(".video-card")).toHaveCount(1);
     await page.locator(".video-open").click();
     const el = page.locator("audio.audio-element");
@@ -373,12 +429,19 @@ test("audio, static image and pinch zoom reset", async ({
     await expect
       .poll(() => el.evaluate((v: HTMLAudioElement) => v.currentTime))
       .toBeGreaterThan(0);
-    await page.getByRole("button", { name: "退出刷视频" }).click();
+    await page.getByRole("button", { name: "返回列表" }).click();
     await expect(page.locator("audio")).toHaveCount(0);
+    await page.getByRole("button", { name: "筛选媒体" }).click();
     await page.getByLabel("媒体类型", { exact: true }).selectOption("image");
+    await page.getByRole("button", { name: "查看结果" }).click();
     await expect(page.locator(".video-card")).toHaveCount(1);
     await page.locator(".video-open").click();
     await expect(page.locator(".media-picture")).toBeVisible();
+    await page.getByRole("button", { name: "图片信息", exact: true }).click();
+    const details = page.getByRole("dialog", { name: "图片基础信息" });
+    await expect(details).not.toContainText("时长");
+    await expect(details).not.toContainText("声音");
+    await page.getByRole("button", { name: "关闭图片信息" }).click();
     await expect(page.getByLabel("播放进度")).toHaveCount(0);
     const shell = page.locator(".immersive-view .video-shell");
     await shell.evaluate((target) => {
@@ -420,10 +483,136 @@ test("audio, static image and pinch zoom reset", async ({
     await page.screenshot({
       path: `../artifacts/${info.project.name}-mixed-media.png`,
     });
-    await page.getByRole("button", { name: "退出刷视频" }).click();
+    await page.getByRole("button", { name: "返回列表" }).click();
   } finally {
     for (const file of [audio, picture])
       if (fs.existsSync(file)) fs.unlinkSync(file);
     await request.delete(`/api/sources/${source.id}`);
   }
+});
+
+test("home survives repeat navigation, empty search and browser Back with paused progress", async ({
+  page,
+  request,
+}) => {
+  await seed(request);
+  await page.goto("/");
+  const video = page.locator(".home-player .video-shell video");
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeGreaterThan(0);
+  const id = await video.getAttribute("src");
+  await page.keyboard.press("Space");
+  await expect(page.getByRole("button", { name: "继续播放" })).toBeVisible();
+  await page.getByLabel("播放进度").fill("4");
+  await page.getByRole("button", { name: "首页", exact: true }).click();
+  await expect(video).toHaveAttribute("src", id!);
+  await page.getByRole("button", { name: "搜索媒体" }).click();
+  const query = page.getByRole("textbox", { name: "搜索媒体" });
+  await expect(query).toBeFocused();
+  await query.fill("无此片名");
+  await expect(page.getByText("没有匹配的媒体")).toBeVisible();
+  await page.getByRole("button", { name: "返回播放" }).click();
+  await expect(video).toHaveAttribute("src", id!);
+  await expect
+    .poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime))
+    .toBeCloseTo(4, 0);
+  await expect(video).toHaveJSProperty("paused", true);
+  await page.getByRole("button", { name: "搜索媒体" }).click();
+  await query.fill("Ocean walk");
+  await page.locator(".video-open").first().click();
+  await page.getByRole("button", { name: "视频信息", exact: true }).click();
+  await expect(page.locator("dialog[open]")).toBeVisible();
+  await page.goBack();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await expect(page.locator(".immersive-view")).toBeVisible();
+  await page.goBack();
+  await expect(query).toHaveValue("Ocean walk");
+  await expect(page.locator(".immersive-view")).toHaveCount(0);
+  await page.goBack();
+  await expect(video).toHaveAttribute("src", id!);
+});
+
+test("favorite error, retry and removal keep list and count consistent", async ({
+  page,
+  request,
+}) => {
+  await seed(request);
+  await page.goto("/");
+  await page.getByRole("button", { name: "我的", exact: true }).click();
+  await expect(page.getByText("还没有喜欢的内容")).toBeVisible();
+  await page.getByRole("button", { name: "我的收藏" }).click();
+  await page.getByRole("button", { name: "列表视图" }).click();
+  const undo = page.getByRole("button", { name: /取消收藏 Ocean walk/ });
+  await page.route(
+    "**/api/videos/*/favorite",
+    (route) =>
+      route.fulfill({
+        status: 500,
+        json: { error: { message: "模拟保存错误" } },
+      }),
+    { times: 1 },
+  );
+  await undo.click();
+  await expect(page.locator(".toast")).toContainText("取消收藏失败");
+  await expect(page.locator(".toast .lucide-check")).toHaveCount(0);
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(page.locator(".file-row")).toHaveCount(0);
+  await expect(page.getByText("还没有收藏", { exact: true })).toBeVisible();
+  await expect(page.locator(".results-heading")).toContainText("0 项");
+});
+
+test("source dialog traps focus and handles Escape", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  const add = page.getByRole("button", { name: "添加媒体源", exact: true });
+  await add.click();
+  const dialog = page.getByRole("dialog", { name: "添加媒体源" });
+  await page.keyboard.press("Tab");
+  await expect
+    .poll(() => dialog.evaluate((d) => d.contains(document.activeElement)))
+    .toBeTruthy();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(add).toBeFocused();
+});
+
+test("drop waits for confirmation and only failed uploads remain for retry", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "上传音视频" }).click();
+  const requests: string[] = [];
+  await page.route("**/api/local/batch?*", async (route) => {
+    requests.push(route.request().postDataBuffer()!.toString());
+    await route.fulfill({
+      json: {
+        saved: 1,
+        message: "",
+        items:
+          requests.length === 1
+            ? [{ name: "one.mp4" }, { name: "two.mp4", error: "模拟错误" }]
+            : [{ name: "two.mp4" }],
+      },
+    });
+  });
+  const drop = page.locator(".upload-drop");
+  await drop.evaluate((el) => {
+    const dataTransfer = new DataTransfer();
+    for (const name of ["one.mp4", "two.mp4"])
+      dataTransfer.items.add(new File(["test"], name, { type: "video/mp4" }));
+    el.dispatchEvent(
+      new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true }),
+    );
+  });
+  await expect(page.locator(".pending-files li")).toHaveCount(2);
+  expect(requests).toHaveLength(0);
+  await page.getByRole("button", { name: "上传 2 个文件" }).click();
+  await expect(page.locator(".pending-files li")).toHaveCount(1);
+  await page.getByRole("button", { name: "重试 1 个文件" }).click();
+  await expect(page.locator(".pending-files li")).toHaveCount(0);
+  expect(requests[1]).toContain("two.mp4");
+  expect(requests[1]).not.toContain("one.mp4");
 });

@@ -611,6 +611,7 @@ test("one saved likes task stays editable and protects its media source", async 
     .toBeTruthy();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await expect(page.getByText(/关联 1 个采集任务/)).toBeVisible();
+  await page.getByRole("button",{name:"更多操作 本地视频"}).click();
   await expect(
     page.getByRole("button", { name: "删除 本地视频" }),
   ).toBeDisabled();

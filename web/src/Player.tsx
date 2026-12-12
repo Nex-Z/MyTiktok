@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -18,7 +24,12 @@ import {
 import { time, type Video } from "./api";
 import useMediaZoom from "./useMediaZoom";
 import VideoDetails from "./VideoDetails";
+import { useBackLayer } from "./useNavigation";
+
+export type Playback = { position: number; paused: boolean };
+
 export default function Player({
+  playback,
   video: v,
   nextVideo,
   muted,
@@ -32,6 +43,7 @@ export default function Player({
   wheelGesture,
   variant = "immersive",
 }: {
+  playback: Map<number, Playback>;
   video: Video;
   nextVideo?: Video;
   muted: boolean;
@@ -49,16 +61,16 @@ export default function Player({
   const isImage = v.mediaType === "image",
     isAudio = v.mediaType === "audio";
   const MediaTag = isAudio ? "audio" : "video";
-  useEffect(() => {
-    if (isAudio) setMuted(false);
-  }, [isAudio, setMuted]);
+  const typeLabel = isImage ? "图片" : isAudio ? "音频" : "视频";
+  const [initial] = useState(() => playback.get(v.id));
+  const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement>(null),
     lastElement = useRef<HTMLVideoElement | null>(null),
     lastSave = useRef(0),
     played = useRef(false),
     touch = useRef<number | null>(null),
     lastMove = useRef(0),
-    attemptPosition = useRef(resume ? v?.position : 0),
+    attemptPosition = useRef(initial?.position ?? (resume ? v.position : 0)),
     moveRef = useRef(onMove);
   moveRef.current = onMove;
   const [stage, setStage] = useState(0),
@@ -74,6 +86,12 @@ export default function Player({
   const shell = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false),
     [wide, setWide] = useState(false);
+  const showBeside =
+    variant === "immersive" &&
+    !compact &&
+    !isImage &&
+    !isAudio &&
+    v.width <= v.height;
   const [controlsVisible, setControlsVisible] = useState(true),
     [interacting, setInteracting] = useState(false),
     [activity, setActivity] = useState(0);
@@ -186,7 +204,22 @@ export default function Player({
     setShowInfo(false);
     if (resumeAfterInfo.current && !document.hidden)
       void ref.current?.play().catch(() => setBlocked(true));
+    resumeAfterInfo.current = false;
   };
+  useBackLayer(showInfo, closeInfo);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    return () => {
+      if (el && (played.current || el.readyState >= 1)) {
+        if (playback.size >= 100)
+          playback.delete(playback.keys().next().value!);
+        playback.set(v.id, {
+          position: el.currentTime,
+          paused: el.paused && !resumeAfterInfo.current,
+        });
+      }
+    };
+  }, [v.id, playback, retry]);
   const move = useCallback(
     (d: number) => {
       if (Date.now() - lastMove.current < 500) return;
@@ -202,8 +235,18 @@ export default function Player({
     const key = (e: KeyboardEvent) => {
       if (document.querySelector("dialog[open]")) return;
       if (e.repeat) return;
-      if ((e.target as HTMLElement).closest("input,select,textarea,button"))
+      if (
+        (e.target as HTMLElement).closest(
+          "input,select,textarea,button,a,[contenteditable]",
+        )
+      )
         return;
+      if (e.code === "Space" && el && variant !== "preview") {
+        e.preventDefault();
+        reveal();
+        toggle();
+        return;
+      }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         e.preventDefault();
         move(e.key === "ArrowDown" ? 1 : -1);
@@ -225,7 +268,7 @@ export default function Player({
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", save);
     };
-  }, [save, move]);
+  }, [save, move, retry, variant]);
   if (!v) return null;
   const toggle = () => {
     if (Date.now() < suppressClickUntil.current) return;
@@ -250,21 +293,25 @@ export default function Player({
   const fail = () => {
     const el = ref.current;
     if (el) attemptPosition.current = el.currentTime || attemptPosition.current;
-    if (el?.error?.code === 3) {
-      setFailure("视频编码不兼容或文件损坏，请切换下一条");
+    if (!isImage && el?.error?.code === 3) {
+      setFailure(typeLabel + "编码不兼容或文件损坏，请切换下一条");
       return;
     }
     if (v.kind === "p115" && stage < 1) {
       setStage(1);
       return;
     }
-    setFailure("暂时无法播放。请检查媒体源连接或视频编码。");
+    setFailure(
+      isImage
+        ? "图片加载失败，请检查媒体源连接。"
+        : "暂时无法播放。请检查媒体源连接或" + typeLabel + "编码。",
+    );
   };
   const src = `/api/videos/${v.id}/play?${stage === 1 ? "proxy=1" : ""}`;
   return (
     <div
       ref={shell}
-      className={`player-layout ${isImage ? "image-player" : isAudio ? "audio-player" : ""} ${variant} ${v.width > v.height ? "landscape" : "portrait"} ${compact ? "touch-player" : ""} ${wide ? "touch-wide" : ""} ${controlsVisible ? "controls-visible" : "controls-hidden"}`}
+      className={`player-layout ${showBeside ? "portrait-details" : ""} ${isImage ? "image-player" : isAudio ? "audio-player" : ""} ${variant} ${v.width > v.height ? "landscape" : "portrait"} ${compact ? "touch-player" : ""} ${wide ? "touch-wide" : ""} ${controlsVisible ? "controls-visible" : "controls-hidden"}`}
     >
       <section
         className="stage"
@@ -352,6 +399,7 @@ export default function Player({
         >
           {isImage ? (
             <img
+              key={retry}
               className="media-picture"
               src={src}
               alt={v.title}
@@ -369,6 +417,7 @@ export default function Player({
             />
           ) : (
             <MediaTag
+              key={retry}
               className={isAudio ? "audio-element" : "media-video"}
               style={isAudio ? undefined : zoom.style}
               ref={(el) => {
@@ -380,7 +429,7 @@ export default function Player({
               playsInline
               loop
               preload="auto"
-              autoPlay
+              autoPlay={!initial?.paused || retry > 0}
               onLoadedMetadata={() => {
                 const el = ref.current;
                 if (!el) return;
@@ -390,7 +439,9 @@ export default function Player({
                   attemptPosition.current < el.duration
                 )
                   el.currentTime = attemptPosition.current;
-                void el.play().catch(() => setBlocked(true));
+                if (!initial?.paused || retry > 0)
+                  void el.play().catch(() => setBlocked(true));
+                else setBlocked(false);
               }}
               onPlaying={() => {
                 played.current = true;
@@ -436,21 +487,35 @@ export default function Player({
               恢复缩放
             </button>
           )}
-          {!isImage && !isPlaying && played.current && !blocked && !failure && (
-            <button
-              className="paused-center"
-              aria-label="继续播放"
-              onClick={toggle}
-            >
-              <Play size={64} fill="currentColor" />
-            </button>
-          )}
+          {!isImage &&
+            !isPlaying &&
+            (played.current || initial?.paused) &&
+            !blocked &&
+            !failure && (
+              <button
+                className="paused-center"
+                aria-label="继续播放"
+                onClick={toggle}
+              >
+                <Play size={64} fill="currentColor" />
+              </button>
+            )}
           {(blocked || failure) && (
             <div className="play-message">
               {failure ? (
                 <>
                   <Film />
                   <p>{failure}</p>
+                  <button
+                    className="secondary"
+                    onClick={() => {
+                      setFailure("");
+                      setStage(0);
+                      setRetry((n) => n + 1);
+                    }}
+                  >
+                    重试
+                  </button>
                   <button className="primary" onClick={() => move(1)}>
                     下一条
                   </button>
@@ -491,17 +556,19 @@ export default function Player({
           </div>
         </div>
         <aside className="player-actions">
-          {!isImage && muted && (
+          {!isImage && (
             <button
               className="action mute-action"
-              aria-label="开启声音"
-              onClick={() => setMuted(false)}
+              aria-label={muted ? "开启声音" : "静音"}
+              title={muted ? "开启声音" : "静音"}
+              onClick={() => setMuted(!muted)}
             >
-              <VolumeX />
+              {muted ? <VolumeX /> : <Volume2 />}
             </button>
           )}
           <button
             className={v.liked ? "action selected" : "action"}
+            title={v.liked ? "取消喜欢" : "喜欢"}
             aria-label={v.liked ? "取消喜欢" : "喜欢"}
             onClick={onLike}
           >
@@ -511,12 +578,14 @@ export default function Player({
           <button
             className={v.favorite ? "action selected" : "action"}
             onClick={onFavorite}
+            title={v.favorite ? "取消收藏" : "收藏"}
             aria-label={v.favorite ? "取消收藏" : "收藏"}
           >
             <Bookmark fill={v.favorite ? "currentColor" : "none"} />
           </button>
           <button
             className="action fullscreen-action"
+            title="切换全屏"
             aria-label="切换全屏"
             onClick={() => void fullscreen()}
           >
@@ -525,7 +594,8 @@ export default function Player({
           <button
             className="action info-action"
             onClick={openInfo}
-            aria-label="视频信息"
+            aria-label={typeLabel + "信息"}
+            title={typeLabel + "信息"}
           >
             <Info />
           </button>
@@ -544,21 +614,35 @@ export default function Player({
         {nextVideo &&
           nextVideo.kind !== "p115" &&
           nextVideo.mediaType !== "image" && (
-          <video
-            className="preload"
-            muted
-            preload="metadata"
-            src={`/api/videos/${nextVideo.id}/play`}
-          />
-        )}
+            <video
+              className="preload"
+              muted
+              preload="metadata"
+              src={`/api/videos/${nextVideo.id}/play`}
+            />
+          )}
       </section>
       <div className="desktop-video-details">
-        <VideoDetails video={v} duration={duration} />
+        {variant === "preview" || showBeside ? (
+          <VideoDetails video={v} duration={duration} />
+        ) : (
+          <button className="media-summary" onClick={openInfo}>
+            <span>
+              {v.sourceName || (v.kind === "local" ? "本地" : "115 云盘")}
+            </span>
+            {v.width > 0 && v.height > 0 && (
+              <span>
+                {v.width} × {v.height}
+              </span>
+            )}
+            <span>查看详情</span>
+          </button>
+        )}
       </div>
       <dialog
         className="info-sheet"
         ref={infoDialog}
-        aria-label="视频基础信息"
+        aria-label={typeLabel + "基础信息"}
         onCancel={(e) => {
           e.preventDefault();
           closeInfo();
@@ -569,10 +653,10 @@ export default function Player({
       >
         <div className="sheet-handle" />
         <header>
-          <h2>视频信息</h2>
+          <h2>{typeLabel}信息</h2>
           <button
             className="icon-button"
-            aria-label="关闭视频信息"
+            aria-label={"关闭" + typeLabel + "信息"}
             onClick={closeInfo}
           >
             <X size={20} />
@@ -580,10 +664,6 @@ export default function Player({
         </header>
         <VideoDetails video={v} duration={duration} />
         <div className="sheet-tools">
-          <button className="secondary" onClick={() => setMuted(!muted)}>
-            {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
-            {muted ? "开启声音" : "静音"}
-          </button>
           <button
             className="secondary"
             onClick={() => {
@@ -592,7 +672,7 @@ export default function Player({
             }}
           >
             <EyeOff size={18} />
-            隐藏视频
+            隐藏{typeLabel}
           </button>
         </div>
       </dialog>

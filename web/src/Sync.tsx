@@ -1,3 +1,4 @@
+import Modal from "./Modal";
 import { useEffect, useState, useCallback } from "react";
 import {
   Plus,
@@ -52,11 +53,20 @@ const labels: Record<string, string> = {
 };
 export default function Sync({
   sources,
+  setup,
   notify,
 }: {
   sources: Source[];
+  setup: (kind: "source" | "cloud") => void;
   notify: (s: string) => void;
 }) {
+  const [connected, setConnected] = useState<boolean>();
+  const hasLocal = sources.some((s) => s.kind === "local");
+  useEffect(() => {
+    api<{ connected: boolean }>("/p115/status")
+      .then((s) => setConnected(s.connected))
+      .catch(() => setConnected(undefined));
+  }, []);
   const [tasks, setTasks] = useState<Task[]>([]),
     [runs, setRuns] = useState<Run[]>([]),
     [show, setShow] = useState(false),
@@ -109,6 +119,10 @@ export default function Sync({
       notify((e as Error).message);
     }
   };
+  const recoverable = (run?: Run) =>
+    !!run &&
+    ["failed", "partial", "canceled", "interrupted"].includes(run.status);
+  const missing = !hasLocal ? "source" : connected === false ? "cloud" : null;
   return (
     <section className="sync-page">
       <header className="browse-header">
@@ -116,14 +130,29 @@ export default function Sync({
           <h1>同步</h1>
           <p>本地 → 115 云盘</p>
         </div>
-        <button className="primary" onClick={() => setShow(true)}>
-          <Plus size={18} />
-          新增同步任务
-        </button>
+        {missing ? (
+          <button className="primary" onClick={() => setup(missing)}>
+            {missing === "source" ? "添加本地目录" : "连接 115 云盘"}
+          </button>
+        ) : (
+          <button className="primary" onClick={() => setShow(true)}>
+            <Plus size={18} />
+            新增同步任务
+          </button>
+        )}
       </header>
-      <p className="sync-rule">
-        串行上传，文件间隔 3 秒；失败最多尝试 3 次，限流冷却 10 分钟。同名项跳过，保留目录结构和本地文件。
-      </p>
+      {missing && (
+        <p className="setup-hint">
+          {!hasLocal
+            ? "先添加要备份的本地媒体源。"
+            : "115 云盘未连接。连接后再创建或执行同步任务。"}
+        </p>
+      )}
+      <details className="sync-rule">
+        <summary>同步规则与重试机制</summary>
+        保留目录结构和本地文件，同名跳过，不覆盖、不删除。串行上传，每个文件间隔
+        3 秒，失败最多尝试 3 次，限流后等待 10 分钟。
+      </details>
       {error && <p className="error-banner">{error}</p>}
       <div className="sync-tasks">
         {tasks.map((t) => (
@@ -134,7 +163,12 @@ export default function Sync({
               <p>
                 {sources.find((s) => s.id === t.sourceId)?.name || "本地目录"}{" "}
                 <ChevronRight size={13} />
-                115 · {t.target}
+                115 ·{" "}
+                {t.target === "0"
+                  ? "根目录"
+                  : /^\d+$/.test(t.target)
+                    ? "目录 ID " + t.target
+                    : t.target}
               </p>
               <small>
                 {t.enabled ? `每 ${t.intervalHours} 小时同步` : "定时已关闭"} ·
@@ -155,24 +189,27 @@ export default function Sync({
               >
                 {t.enabled ? "关闭定时" : "开启定时"}
               </button>
-              <button
-                className="primary"
-                disabled={
-                  busy ||
-                  runs.some((r) => ["running", "cooling"].includes(r.status))
-                }
-                onClick={() => void action(`/sync/tasks/${t.id}/run`)}
-              >
-                <RefreshCw size={15} />
-                立即同步
-              </button>
+              {!recoverable(runs.find((r) => r.taskId === t.id)) && (
+                <button
+                  className="primary"
+                  disabled={
+                    !!missing ||
+                    busy ||
+                    runs.some((r) => ["running", "cooling"].includes(r.status))
+                  }
+                  onClick={() => void action(`/sync/tasks/${t.id}/run`)}
+                >
+                  <RefreshCw size={15} />
+                  立即同步
+                </button>
+              )}
             </div>
           </article>
         ))}
         {tasks.length === 0 && (
           <div className="sync-empty">
             <CloudUpload size={36} />
-            <h2>创建第一个同步任务</h2>
+            <h2>{missing ? "还没有同步任务" : "创建第一个同步任务"}</h2>
             <p>选择本地媒体目录和云端目标，按设定的周期自动复制文件。</p>
           </div>
         )}
@@ -209,12 +246,22 @@ export default function Sync({
               >
                 查看明细
               </button>
-              {["failed", "partial", "canceled", "interrupted"].includes(r.status) && (
-                <button className="primary" disabled={busy || runs.some(v => ["running", "cooling"].includes(v.status))}
-                  onClick={() => void action(`/sync/tasks/${r.taskId}/run`)}>
-                  重新核对并继续
-                </button>
-              )}
+              {recoverable(r) &&
+                runs.find((v) => v.taskId === r.taskId)?.id === r.id && (
+                  <button
+                    className="primary"
+                    disabled={
+                      !!missing ||
+                      busy ||
+                      runs.some((v) =>
+                        ["running", "cooling"].includes(v.status),
+                      )
+                    }
+                    onClick={() => void action(`/sync/tasks/${r.taskId}/run`)}
+                  >
+                    重新核对并继续
+                  </button>
+                )}
               {["running", "cooling"].includes(r.status) && (
                 <button
                   className="secondary"
@@ -247,58 +294,59 @@ export default function Sync({
         </button>
       )}
       {selected !== null && (
-        <div className="modal-backdrop">
-          <section
-            className="modal sync-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-label="同步明细"
-          >
-            <header>
-              <h2>同步明细 · #{selected}</h2>
-              <button
-                className="icon-button"
-                aria-label="关闭明细"
-                onClick={() => setSelected(null)}
-              >
-                <X />
-              </button>
-            </header>
-            <p className="sync-rule">成功为已确认结果；同名跳过不代表内容相同。失败或待核对可返回运行记录，点击“重新核对并继续”；新一轮会核对已有项并处理剩余文件。</p>
-            <div className="sync-records">
-              {records.map((r) => (
-                <div key={r.id}>
-                  <strong>{r.path}</strong>
-                  <span className={"sync-status " + r.status}>
-                    {labels[r.status]}
-                  </span>
-                  <small>
-                    {sizeLabel(r.size)} · {r.message}
-                  </small>
-                </div>
-              ))}
-              {!records.length && <p>暂无文件记录；目录读取失败时请查看运行状态</p>}
-            </div>
-            <footer>
+        <Modal
+          label="同步明细"
+          className="sync-modal"
+          close={() => setSelected(null)}
+        >
+          <header>
+            <h2>同步明细 · #{selected}</h2>
+            <button
+              className="icon-button"
+              aria-label="关闭明细"
+              onClick={() => setSelected(null)}
+            >
+              <X />
+            </button>
+          </header>
+          <p className="sync-rule">
+            成功为已确认结果；同名跳过不代表内容相同。失败或待核对可返回运行记录，点击“重新核对并继续”；新一轮会核对已有项并处理剩余文件。
+          </p>
+          <div className="sync-records">
+            {records.map((r) => (
+              <div key={r.id}>
+                <strong>{r.path}</strong>
+                <span className={"sync-status " + r.status}>
+                  {labels[r.status]}
+                </span>
+                <small>
+                  {sizeLabel(r.size)} · {r.message}
+                </small>
+              </div>
+            ))}
+            {!records.length && (
+              <p>暂无文件记录；目录读取失败时请查看运行状态</p>
+            )}
+          </div>
+          <footer>
+            <button
+              className="secondary"
+              onClick={() => void loadRecords(selected)}
+            >
+              刷新明细
+            </button>
+            {more && (
               <button
                 className="secondary"
-                onClick={() => void loadRecords(selected)}
+                onClick={() =>
+                  void loadRecords(selected, records[records.length - 1].id)
+                }
               >
-                刷新明细
+                加载更多
               </button>
-              {more && (
-                <button
-                  className="secondary"
-                  onClick={() =>
-                    void loadRecords(selected, records[records.length - 1].id)
-                  }
-                >
-                  加载更多
-                </button>
-              )}
-            </footer>
-          </section>
-        </div>
+            )}
+          </footer>
+        </Modal>
       )}
       {show && (
         <CreateTask
@@ -308,7 +356,6 @@ export default function Sync({
             setShow(false);
             void refresh();
           }}
-          notify={notify}
         />
       )}
     </section>
@@ -318,13 +365,12 @@ function CreateTask({
   sources,
   onClose,
   onCreated,
-  notify,
 }: {
   sources: Source[];
   onClose: () => void;
   onCreated: () => void;
-  notify: (s: string) => void;
 }) {
+  const [saveError, setSaveError] = useState("");
   const [name, setName] = useState("本地视频备份"),
     [sourceId, setSource] = useState(""),
     [interval, setInterval] = useState(6),
@@ -340,6 +386,18 @@ function CreateTask({
     [loading, setLoading] = useState(false),
     [error, setError] = useState("");
   const target = path[path.length - 1];
+  const dismiss = () => {
+    if (
+      (name !== "本地视频备份" ||
+        sourceId ||
+        path.length > 1 ||
+        interval !== 6 ||
+        !enabled) &&
+      !confirm("放弃未保存的同步任务？")
+    )
+      return false;
+    onClose();
+  };
   useEffect(() => {
     const c = new AbortController();
     setLoading(true);
@@ -365,12 +423,13 @@ function CreateTask({
     return () => c.abort();
   }, [target.key]);
   return (
-    <div className="modal-backdrop">
+    <Modal
+      label="新增同步任务"
+      className="sync-modal"
+      close={dismiss}
+      busy={saving}
+    >
       <form
-        className="modal sync-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="新增同步任务"
         onSubmit={async (e) => {
           e.preventDefault();
           setSaving(true);
@@ -384,7 +443,7 @@ function CreateTask({
             });
             onCreated();
           } catch (e) {
-            notify((e as Error).message);
+            setSaveError((e as Error).message);
           } finally {
             setSaving(false);
           }
@@ -395,7 +454,8 @@ function CreateTask({
           <button
             type="button"
             className="icon-button"
-            onClick={onClose}
+            onClick={dismiss}
+            disabled={saving}
             aria-label="关闭同步表单"
           >
             <X />
@@ -504,8 +564,18 @@ function CreateTask({
         <p className="sync-rule">
           同步目录内所有普通文件；同名跳过，不覆盖、不删除。创建后可点击“立即同步”。
         </p>
+        {saveError && (
+          <p role="alert" className="error-banner">
+            {saveError}
+          </p>
+        )}
         <footer>
-          <button type="button" className="secondary" onClick={onClose}>
+          <button
+            type="button"
+            disabled={saving}
+            className="secondary"
+            onClick={dismiss}
+          >
             取消
           </button>
           <button
@@ -516,6 +586,6 @@ function CreateTask({
           </button>
         </footer>
       </form>
-    </div>
+    </Modal>
   );
 }

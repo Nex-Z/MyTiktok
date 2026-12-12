@@ -1,3 +1,4 @@
+import {useBackLayer} from "./useNavigation";
 import { useEffect, useState, useRef } from "react";
 import { Film, X, LoaderCircle, Download, ExternalLink } from "lucide-react";
 import { api, sizeLabel, time, originalPost } from "./api";
@@ -62,6 +63,7 @@ export default function CollectItems({
   close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  useBackLayer(true,close);
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false),
     [loading, setLoading] = useState(true),

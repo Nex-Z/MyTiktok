@@ -42,16 +42,22 @@ export default function VideoDetails({
             {v.sourceName || (v.kind === "local" ? "本地视频" : "115 云盘")}
           </dd>
         </div>
-        <div>
-          <dt>时长</dt>
-          <dd>{duration > 0 ? time(duration) : "未知"}</dd>
-        </div>
-        <div>
-          <dt>分辨率</dt>
-          <dd>
-            {v.width > 0 && v.height > 0 ? `${v.width} × ${v.height}` : "未知"}
-          </dd>
-        </div>
+        {v.mediaType !== "image" && (
+          <div>
+            <dt>时长</dt>
+            <dd>{duration > 0 ? time(duration) : "未知"}</dd>
+          </div>
+        )}
+        {v.mediaType !== "audio" && (
+          <div>
+            <dt>分辨率</dt>
+            <dd>
+              {v.width > 0 && v.height > 0
+                ? `${v.width} × ${v.height}`
+                : "未知"}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>大小</dt>
           <dd>{sizeLabel(v.size || 0)}</dd>

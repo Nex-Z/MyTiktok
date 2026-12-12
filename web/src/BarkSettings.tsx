@@ -1,3 +1,4 @@
+import {useBackLayer} from "./useNavigation";
 import { useState, useEffect, useRef } from "react";
 import { Bell, Send, X } from "lucide-react";
 import { api, dateLabel } from "./api";
@@ -15,6 +16,7 @@ export default function BarkSettings({ close }: { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [state, set] = useState<Settings>();
   const [busy, wait] = useState(false);
+  useBackLayer(true,close);
   const [dirty, change] = useState(false);
   const [error, fail] = useState("");
   const path = "/notifications/bark";

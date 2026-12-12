@@ -326,6 +326,11 @@ export default function Collect({ sources, notify, navigate }: Props) {
           )}
         </div>
       </header>
+      {active && (
+        <div className="active-run" role="status">
+          <RunSummary run={active} open={() => setDetail(active)} />
+        </div>
+      )}
       {error && (
         <p role="alert" className="error-banner">
           {error}
@@ -394,7 +399,7 @@ export default function Collect({ sources, notify, navigate }: Props) {
                 {!!activeID && <p>采集结束后可编辑任务。</p>}
               </div>
             )}
-            {!ready && (
+            {!ready && status.providers.some((p) => p.available) && (
               <div className="x-title">
                 <div>
                   <h2>{task ? "编辑采集任务" : "新建采集任务"}</h2>
@@ -415,6 +420,21 @@ export default function Collect({ sources, notify, navigate }: Props) {
                 >
                   前往设置 <ChevronRight size={15} />
                 </button>
+              </div>
+            ) : !status.providers.some((p) => p.available) ? (
+              <div className="setup-needed">
+                <h2>当前版本未启用采集</h2>
+                <p>
+                  换用包含采集组件的完整版镜像后，即可配置 X
+                  书签和喜欢。已有采集记录仍可查看。
+                </p>
+                <details>
+                  <summary>查看部署说明</summary>
+                  <p>
+                    使用发布包更新时选择完整版，源码构建时使用
+                    BUILD_TARGET=full。更新前请备份数据目录。
+                  </p>
+                </details>
               </div>
             ) : !ready ? (
               <form
@@ -645,97 +665,110 @@ export default function Collect({ sources, notify, navigate }: Props) {
                       {task.enabled && `，每 ${task.minutes} 分钟一次`}
                     </div>
                   </div>
-                  <div className="manual-box">
-                    <h3>手动选择</h3>
-                    <p>只读取列表和缩略图，选好后再下载。</p>
-                    <div className="x-actions">
-                      <select
-                        aria-label="预览范围"
-                        value={limit || task.lookback}
-                        onChange={(e) => setLimit(Number(e.target.value))}
-                      >
-                        {[...new Set([task.lookback, 20, 50, 100, 300, 1000])]
-                          .sort((a, b) => a - b)
-                          .map((n) => (
-                            <option key={n} value={n}>
-                              最近 {n} 条
-                            </option>
-                          ))}
-                      </select>
-                      <button
-                        disabled={locked}
-                        className="primary"
-                        onClick={() => run("preview")}
-                      >
-                        <ListChecks size={16} />
-                        {likes ? "选择喜欢的视频" : "选择收藏"}
-                      </button>
-                    </div>
-                    {task.enabled && (
-                      <p>
-                        定时任务仍会下载范围内的全部视频。仅需勾选时请暂停定时。
-                      </p>
-                    )}
-                  </div>
-                  <div className="x-actions cg-controls">
-                    <button
-                      className="secondary"
-                      disabled={locked}
-                      onClick={() => run("recent")}
-                    >
-                      <Play size={14} />
-                      立即采集
-                    </button>
-                    <button
-                      className="secondary"
-                      disabled={locked}
-                      onClick={() => {
-                        if (
-                          confirm(
-                            "尝试下载当前任务全部可见的历史视频，可能占用较多空间。继续吗？",
-                          )
-                        )
-                          run("history");
-                      }}
-                    >
-                      补拉历史
-                    </button>
-                    <button
-                      className="secondary"
-                      disabled={locked}
-                      onClick={() => run("check")}
-                    >
-                      测试连接
-                    </button>
-                    <button
-                      className="secondary"
-                      disabled={locked}
-                      onClick={() => {
-                        const {
-                          id,
-                          provider,
-                          name,
-                          scope,
-                          sourceId,
-                          minutes,
-                          lookback,
-                          enabled,
-                        } = task;
-                        void action("", "PUT", {
-                          id,
-                          provider,
-                          name,
-                          scope,
-                          sourceId,
-                          minutes,
-                          lookback,
-                          enabled: !enabled,
-                        });
-                      }}
-                    >
-                      {task.enabled ? "暂停定时" : "开启定时"}
-                    </button>
-                  </div>
+                  {!activeID && (
+                    <>
+                      <div className="manual-box">
+                        <h3>手动选择</h3>
+                        <p>只读取列表和缩略图，选好后再下载。</p>
+                        <div className="x-actions">
+                          <select
+                            aria-label="预览范围"
+                            value={limit || task.lookback}
+                            onChange={(e) => setLimit(Number(e.target.value))}
+                          >
+                            {[
+                              ...new Set([
+                                task.lookback,
+                                20,
+                                50,
+                                100,
+                                300,
+                                1000,
+                              ]),
+                            ]
+                              .sort((a, b) => a - b)
+                              .map((n) => (
+                                <option key={n} value={n}>
+                                  最近 {n} 条
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            disabled={locked}
+                            className="primary"
+                            onClick={() => run("preview")}
+                          >
+                            <ListChecks size={16} />
+                            {likes ? "选择喜欢的视频" : "选择收藏"}
+                          </button>
+                        </div>
+                        {task.enabled && (
+                          <p>
+                            定时任务仍会下载范围内的全部视频。仅需勾选时请暂停定时。
+                          </p>
+                        )}
+                      </div>
+                      <div className="x-actions cg-controls">
+                        <button
+                          className="secondary"
+                          disabled={locked}
+                          onClick={() => run("recent")}
+                        >
+                          <Play size={14} />
+                          立即采集
+                        </button>
+                        <button
+                          className="secondary"
+                          disabled={locked}
+                          onClick={() => {
+                            if (
+                              confirm(
+                                "尝试下载当前任务全部可见的历史视频，可能占用较多空间。继续吗？",
+                              )
+                            )
+                              run("history");
+                          }}
+                        >
+                          补拉历史
+                        </button>
+                        <button
+                          className="secondary"
+                          disabled={locked}
+                          onClick={() => run("check")}
+                        >
+                          测试连接
+                        </button>
+                        <button
+                          className="secondary"
+                          disabled={locked}
+                          onClick={() => {
+                            const {
+                              id,
+                              provider,
+                              name,
+                              scope,
+                              sourceId,
+                              minutes,
+                              lookback,
+                              enabled,
+                            } = task;
+                            void action("", "PUT", {
+                              id,
+                              provider,
+                              name,
+                              scope,
+                              sourceId,
+                              minutes,
+                              lookback,
+                              enabled: !enabled,
+                            });
+                          }}
+                        >
+                          {task.enabled ? "暂停定时" : "开启定时"}
+                        </button>
+                      </div>
+                    </>
+                  )}
                   <p className="x-note">
                     <button
                       className="text-button"
@@ -793,17 +826,20 @@ export default function Collect({ sources, notify, navigate }: Props) {
             </div>
             {!runs.length && (
               <p className="cg-empty-log">
-                暂无记录。保存后先测试连接，再选择要下载的视频。
+                {status.providers.some((p) => p.available)
+                  ? "暂无记录。保存后先测试连接，再选择要下载的视频。"
+                  : "暂无采集记录"}
               </p>
             )}
             {!showLog && latest && (
               <>
-                {(latest.status !== "completed" ||
-                  latest.mode === "check" ||
-                  latest.mode === "preview" ||
-                  latest.message?.includes("请")) && (
-                  <RunSummary run={latest} open={() => setDetail(latest)} />
-                )}
+                {latest.id !== active?.id &&
+                  (latest.status !== "completed" ||
+                    latest.mode === "check" ||
+                    latest.mode === "preview" ||
+                    latest.message?.includes("请")) && (
+                    <RunSummary run={latest} open={() => setDetail(latest)} />
+                  )}
                 <CollectGallery
                   key={filter}
                   task={filter}

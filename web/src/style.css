@@ -1,13 +1,7 @@
 :root {
-  font-family: Inter, "Segoe UI", "Microsoft YaHei", sans-serif;
-  color: #e9eeee;
-  background: #0d1012;
+  font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
   font-synthesis: none;
   font-weight: 400;
-  --accent: #72dec4;
-  --muted: #818b91;
-  --line: #272d30;
-  --panel: #15191c;
 }
 * {
   box-sizing: border-box;
@@ -450,8 +444,9 @@ option {
 .round {
   border: 1px solid #303a3f;
   border-radius: 50%;
-  height: 42px;
-  width: 42px;
+  height: 44px;
+  width: 44px;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   color: #b9c8cd;
@@ -780,17 +775,6 @@ option {
   font-size: 10px;
   color: #51666f;
   letter-spacing: 0.5px;
-}
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  background: #0009;
-  backdrop-filter: blur(5px);
-  z-index: 50;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
 }
 .modal {
   background: #151b1e;
@@ -1185,9 +1169,6 @@ option {
   }
   .qr-panel p {
     font-size: 10px;
-  }
-  .modal-backdrop {
-    padding: 12px;
   }
   .modal {
     padding: 20px;

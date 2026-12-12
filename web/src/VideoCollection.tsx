@@ -6,6 +6,7 @@ export default function VideoCollection({
   layout,
   selected,
   explorer,
+  history,
   onOpen,
   onFavorite,
 }: {
@@ -13,6 +14,7 @@ export default function VideoCollection({
   layout: "grid" | "list";
   selected: number | null;
   explorer: boolean;
+  history: boolean;
   onOpen: (index: number, full?: boolean) => void;
   onFavorite: (v: Video) => Promise<void>;
 }) {
@@ -36,7 +38,7 @@ export default function VideoCollection({
               className="video-row video-open"
               onClick={() => onOpen(i)}
               onDoubleClick={() => onOpen(i, true)}
-              aria-label={`播放 ${v.title}`}
+              aria-label={`${v.mediaType === "image" ? "查看" : "播放"} ${v.title}`}
             >
               <div className="cover-frame">
                 <Cover video={v} />
@@ -49,14 +51,19 @@ export default function VideoCollection({
                         ? "音频"
                         : "未知时长"}
                 </span>
+                {history && v.position > 0 && v.duration > 0 && (
+                  <progress
+                    className="watched"
+                    max={v.duration}
+                    value={v.position}
+                    aria-label={"已观看 " + time(v.position)}
+                  />
+                )}
                 <span className="cover-play">
                   <Play fill="currentColor" size={25} />
                 </span>
-                <span className="cover-source">
-                  {v.kind === "local" ? "本地" : "115"}
-                </span>
               </div>
-              <h3 title={v.title}>{v.title}</h3>
+              <h3 title={v.title}>{shortTitle(v.title)}</h3>
             </button>
             <div className="card-meta">
               <span>
@@ -77,31 +84,52 @@ export default function VideoCollection({
             </div>
           </article>
         ) : (
-          <button
-            className={`video-row file-row ${selected === i && explorer ? "selected" : ""}`}
-            key={v.id}
-            onClick={() => onOpen(i)}
-            onDoubleClick={() => onOpen(i, true)}
-          >
-            <span className="file-name">
-              <span className="file-cover">
-                <Cover video={v} />
+          <div className="file-entry" key={v.id}>
+            <button
+              className={`video-row file-row ${selected === i && explorer ? "selected" : ""}`}
+              key={v.id}
+              onClick={() => onOpen(i)}
+              onDoubleClick={() => onOpen(i, true)}
+            >
+              <span className="file-name">
+                <span className="file-cover">
+                  <Cover video={v} />
+                </span>
+                <span>
+                  <strong title={v.title}>{shortTitle(v.title)}</strong>
+                  <small>{v.folder || "根目录"}</small>
+                </span>
               </span>
               <span>
-                <strong>{v.title}</strong>
-                <small>{v.folder || "根目录"}</small>
+                {v.mediaType === "image"
+                  ? "图片"
+                  : v.duration > 0
+                    ? time(v.duration)
+                    : "未知"}
               </span>
-              {v.favorite && <Bookmark size={13} fill="currentColor" />}
-            </span>
-            <span>{v.duration > 0 ? time(v.duration) : "未知"}</span>
-            <span>{sizeLabel(v.size)}</span>
-            <span>{v.sourceName || v.kind}</span>
-          </button>
+              <span>{sizeLabel(v.size)}</span>
+              <span>{v.sourceName || v.kind}</span>
+            </button>
+            <button
+              className={"icon-button" + (v.favorite ? " is-favorite" : "")}
+              aria-label={(v.favorite ? "取消收藏 " : "收藏 ") + v.title}
+              onClick={() => void onFavorite(v)}
+            >
+              <Bookmark size={17} fill={v.favorite ? "currentColor" : "none"} />
+            </button>
+          </div>
         ),
       )}
     </div>
   );
 }
+function shortTitle(title: string) {
+  const chars = Array.from(title);
+  return chars.length > 34
+    ? chars.slice(0, 22).join("") + "…" + chars.slice(-10).join("")
+    : title;
+}
+
 function Cover({ video: v }: { video: Video }) {
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [v.cover]);

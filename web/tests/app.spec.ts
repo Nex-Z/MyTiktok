@@ -8,13 +8,13 @@ test("local library: scan, play, favorite, history, hide and restore", async ({
   const jsErrors: string[] = [];
   page.on("pageerror", (e) => jsErrors.push(e.message));
   await page.goto("/");
-  await expect(page.getByText("把喜欢的视频，放在一起")).toBeVisible();
+  await expect(page.getByText("添加第一个媒体源")).toBeVisible();
   await page.screenshot({
     path: `../artifacts/${info.project.name}-empty.png`,
     fullPage: true,
   });
   await page.getByRole("button", { name: "添加媒体源", exact: true }).click();
-  await page.getByRole("button", { name: "添加媒体源", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "添加媒体源" })).toBeVisible();
   await page.getByPlaceholder("例如：旅行片段").fill("测试视频");
   await expect(
     page.getByRole("button", { name: "添加选中目录" }),
@@ -33,7 +33,7 @@ test("local library: scan, play, favorite, history, hide and restore", async ({
     fullPage: true,
   });
   await page.getByRole("button", { name: "首页", exact: true }).click();
-  await page.getByRole("button", { name: "检索视频" }).click();
+  await page.getByRole("button", { name: "搜索媒体" }).click();
   await expect(page.locator(".video-card")).toHaveCount(4);
   await page.screenshot({
     path: `../artifacts/${info.project.name}-library-v2.png`,
@@ -92,7 +92,7 @@ test("local library: scan, play, favorite, history, hide and restore", async ({
         ),
     )
     .toBeLessThan(2);
-  await page.getByRole("button", { name: "退出刷视频" }).click();
+  await page.getByRole("button", { name: "返回列表" }).click();
   await page.getByRole("button", { name: "我的", exact: true }).click();
   await page.getByRole("button", { name: "我的收藏", exact: true }).click();
   await expect(page.locator(".video-row")).toHaveCount(1);
@@ -102,14 +102,14 @@ test("local library: scan, play, favorite, history, hide and restore", async ({
   await expect(video).toBeVisible();
   await page.getByRole("button", { name: "视频信息" }).click();
   await page.getByRole("button", { name: "隐藏视频" }).click();
-  await page.getByRole("button", { name: "退出刷视频" }).click();
+  await page.getByRole("button", { name: "返回列表" }).click();
   await page.getByRole("button", { name: "设置", exact: true }).click();
   await page.getByRole("button", { name: "查看隐藏" }).click();
   await expect(
     page.getByRole("button", { name: "恢复", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "恢复", exact: true }).click();
-  await expect(page.getByText("没有隐藏的视频")).toBeVisible();
+  await expect(page.getByText("没有隐藏的媒体")).toBeVisible();
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= innerWidth,
@@ -120,9 +120,7 @@ test("local library: scan, play, favorite, history, hide and restore", async ({
   for (const s of sources) await request.delete(`/api/sources/${s.id}`);
 });
 
-test("115 player falls back directly to NAS proxy", async ({
-  page,
-}) => {
+test("115 player falls back directly to NAS proxy", async ({ page }) => {
   const attempts: string[] = [];
   await page.route("**/api/feed?*", (route) =>
     route.fulfill({

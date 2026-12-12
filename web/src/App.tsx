@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Check,
+  AlertCircle,
   UserRound,
   RefreshCw,
   Compass,
@@ -26,8 +26,15 @@ import Player from "./Player";
 import VideoCollection from "./VideoCollection";
 import BrowseFilters, { initialFilters, type Filters } from "./BrowseFilters";
 
-type BrowseTab = "likes" | "feed" | "favorites" | "history" | "explorer";
-type Tab = BrowseTab | "admin" | "sync" | "collect";
+import {
+  useNavigation,
+  useBackLayer,
+  type BrowseTab,
+  type Tab,
+} from "./useNavigation";
+import type { Playback } from "./Player";
+
+const homeFilters = initialFilters("random");
 const titles = {
   likes: "喜欢",
   sync: "同步",
@@ -41,8 +48,13 @@ const titles = {
 type FolderItem = { name: string; path: string; count: number };
 
 export default function App() {
-  const [homeBrowse, setHomeBrowse] = useState(false);
-  const [tab, setTab] = useState<Tab>("feed");
+  const { page, go, restore, setRestore } = useNavigation();
+  const { tab, homeBrowse } = page;
+  const isHome = tab === "feed" && !homeBrowse;
+  const homeQueue = useRef<(Feed & { index: number }) | null>(null);
+  const playback = useRef(new Map<number, Playback>());
+  const [audioMuted, setAudioMuted] = useState(false);
+  const [filtersVisible, setFiltersVisible] = useState(false);
   const [filters, setFilters] = useState<Record<BrowseTab, Filters>>({
     likes: initialFilters("recent"),
     feed: initialFilters("random"),
@@ -62,7 +74,6 @@ export default function App() {
     [muted, setMuted] = useState(true),
     [revision, setRevision] = useState(0),
     [layout, setLayout] = useState<"grid" | "list">("grid"),
-    [folder, setFolder] = useState(""),
     [folders, setFolders] = useState<FolderItem[]>([]),
     [recursive, setRecursive] = useState(false),
     [folderError, setFolderError] = useState("");
@@ -72,19 +83,98 @@ export default function App() {
     lastNavigation = useRef(0),
     loadTrigger = useRef<HTMLDivElement>(null);
   const immersiveRef = useRef<HTMLDivElement>(null);
-  const browseTab: BrowseTab = tab === "admin" || tab === "sync" || tab === "collect" ? "feed" : tab;
-  const f = filters[browseTab];
+  const browseTab: BrowseTab =
+    tab === "admin" || tab === "sync" || tab === "collect" ? "feed" : tab;
+  const f = isHome ? homeFilters : filters[browseTab];
+  const folder =
+    tab === "explorer" && f.sourceId === page.sourceId ? page.folder : "";
   const notify = useCallback((message: string) => setToast(message), []);
   const change = (patch: Partial<Filters>) => {
     setFilters((v) => ({ ...v, [browseTab]: { ...v[browseTab], ...patch } }));
-    if ("sourceId" in patch || "kind" in patch) setFolder("");
+    if (
+      tab === "explorer" &&
+      !filtersVisible &&
+      ("sourceId" in patch || "kind" in patch)
+    )
+      go({ ...page, folder: "", sourceId: patch.sourceId || "" }, true);
   };
-  const switchTab = (value: Tab) => {
-    setImmersive(false);
-    setSelected(null);
-    setTab(value);
+  const setFolder = (folder: string) =>
+    go({ ...page, folder, sourceId: f.sourceId });
+  const switchTab = (value: Tab, setup?: "source" | "cloud") => {
+    if (tab === value && !setup) {
+      if (homeBrowse) history.back();
+      return;
+    }
+    go({
+      tab: value,
+      homeBrowse: false,
+      folder: "",
+      sourceId: value === "explorer" ? filters.explorer.sourceId : "",
+      setup,
+    });
   };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.metaKey ||
+        e.repeat ||
+        immersive ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (e.key === "Escape" && homeBrowse) {
+        e.preventDefault();
+        history.back();
+      } else if (
+        e.key === "/" &&
+        !(e.target as HTMLElement).closest(
+          "input,textarea,select,[contenteditable]",
+        )
+      ) {
+        if (isHome) {
+          e.preventDefault();
+          go({ ...page, homeBrowse: true });
+        } else {
+          const input =
+            document.querySelector<HTMLInputElement>(".search-box input");
+          if (input) {
+            e.preventDefault();
+            input.focus();
+          }
+        }
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [page, homeBrowse, immersive, isHome, go]);
   const closePlayer = useCallback(() => setImmersive(false), []);
+  useBackLayer(immersive, closePlayer);
+  useEffect(() => {
+    if (tab === "explorer" && page.sourceId !== f.sourceId) {
+      setFilters((v) => ({
+        ...v,
+        explorer: { ...v.explorer, kind: "", sourceId: page.sourceId },
+      }));
+    }
+    setFiltersVisible(false);
+  }, [page]);
+  useEffect(() => {
+    if (restore === null || busy) return;
+    const frame = requestAnimationFrame(() => {
+      window.scrollTo(0, restore);
+      setRestore(null);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [restore, busy, setRestore]);
+  const loadedHome = useRef(false);
+  useEffect(() => {
+    if (loadedHome.current && isHome && selected !== null && items.length)
+      homeQueue.current = { items, next, total, index: selected };
+  }, [isHome, items, next, total, selected]);
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(""), 3200);
@@ -110,7 +200,7 @@ export default function App() {
       if (e.key === "Tab") {
         const nodes = Array.from(
           immersiveRef.current?.querySelectorAll<HTMLElement>(
-            'button:not([disabled]),input:not([disabled]),[tabindex="0"]',
+            'button:not([disabled]),input:not([disabled]),a[href],[tabindex="0"]',
           ) || [],
         ).filter(
           (el) =>
@@ -144,6 +234,7 @@ export default function App() {
     };
   }, [immersive, closePlayer]);
   useEffect(() => {
+    loadedHome.current = isHome;
     setSelected(null);
     setImmersive(false);
     setError("");
@@ -152,35 +243,50 @@ export default function App() {
     setTotal(0);
     pending.current = false;
     const gen = ++generation.current;
-    if (tab === "admin" || tab === "sync" || tab === "collect") return;
+    if (tab === "admin" || tab === "sync" || tab === "collect") {
+      setBusy(false);
+      return;
+    }
+    if (isHome && homeQueue.current) {
+      const saved = homeQueue.current;
+      setItems(saved.items);
+      setNext(saved.next);
+      setTotal(saved.total);
+      setSelected(saved.index);
+      setBusy(false);
+      return;
+    }
     setBusy(true);
     const c = new AbortController();
-    const timer = setTimeout(() => {
-      const params = new URLSearchParams({
-        ...f,
-        mode: tab === "explorer" ? "feed" : tab,
-        limit: "24",
-      });
-      if (tab === "explorer" && f.sourceId) {
-        params.set("folder", folder);
-        params.set("recursive", recursive ? "1" : "0");
-      }
-      void api<Feed>("/feed?" + params, "GET", undefined, c.signal)
-        .then((data) => {
-          if (gen === generation.current) {
-            setItems(data.items);
-            if (tab === "feed" && data.items.length) setSelected(0);
-            setTotal(data.total);
-            setNext(data.next);
-          }
-        })
-        .catch((e) => {
-          if (!c.signal.aborted) setError(e.message);
-        })
-        .finally(() => {
-          if (gen === generation.current) setBusy(false);
+    const timer = setTimeout(
+      () => {
+        const params = new URLSearchParams({
+          ...f,
+          mode: tab === "explorer" ? "feed" : tab,
+          limit: "24",
         });
-    }, 220);
+        if (tab === "explorer" && f.sourceId) {
+          params.set("folder", folder);
+          params.set("recursive", recursive ? "1" : "0");
+        }
+        void api<Feed>("/feed?" + params, "GET", undefined, c.signal)
+          .then((data) => {
+            if (gen === generation.current) {
+              setItems(data.items);
+              if (isHome && data.items.length) setSelected(0);
+              setTotal(data.total);
+              setNext(data.next);
+            }
+          })
+          .catch((e) => {
+            if (!c.signal.aborted) setError(e.message);
+          })
+          .finally(() => {
+            if (gen === generation.current) setBusy(false);
+          });
+      },
+      f.q ? 200 : 0,
+    );
     return () => {
       clearTimeout(timer);
       c.abort();
@@ -216,11 +322,18 @@ export default function App() {
         setNext(data.next);
       }
     } catch (e) {
-      notify((e as Error).message);
+      if (gen === generation.current) {
+        notify("加载更多失败 · " + (e as Error).message);
+        if (!items.length) {
+          setImmersive(false);
+          setSelected(null);
+          setError((e as Error).message);
+        }
+      }
     } finally {
       if (gen === generation.current) pending.current = false;
     }
-  }, [next, notify]);
+  }, [next, notify, items.length]);
   useEffect(() => {
     if (
       selected !== null &&
@@ -242,41 +355,67 @@ export default function App() {
     observer.observe(el);
     return () => observer.disconnect();
   }, [next, load, immersive, busy]);
-  const favorite = async (v: Video) => {
+  const mutations = useRef(new Set<string>());
+  const update = async (v: Video, field: "favorite" | "liked" | "hidden") => {
+    const key = v.id + field;
+    if (mutations.current.has(key)) return;
+    mutations.current.add(key);
+    const gen = generation.current;
+    const value = field === "hidden" || !v[field];
+    const action = field === "liked" ? "like" : field;
     try {
-      await api(`/videos/${v.id}/favorite`, "PUT", { value: !v.favorite });
-      setItems((rows) =>
-        rows.map((x) => (x.id === v.id ? { ...x, favorite: !v.favorite } : x)),
-      );
-      notify(v.favorite ? "已取消收藏" : "已加入收藏");
+      await api("/videos/" + v.id + "/" + action, "PUT", { value });
+      const patch = (rows: Video[]) =>
+        rows.map((item) =>
+          item.id === v.id ? { ...item, [field]: value } : item,
+        );
+      const saved = homeQueue.current;
+      if (saved) {
+        if (field === "hidden") {
+          const index = saved.items.findIndex((item) => item.id === v.id);
+          if (index >= 0) {
+            saved.items = saved.items.filter((item) => item.id !== v.id);
+            saved.total--;
+            saved.index = Math.min(
+              saved.index - Number(index < saved.index),
+              saved.items.length - 1,
+            );
+            if (!saved.items.length) homeQueue.current = null;
+          }
+        } else saved.items = patch(saved.items);
+      }
+      if (gen !== generation.current) {
+        setRevision((x) => x + 1);
+        return;
+      }
+      const remove =
+        field === "hidden" ||
+        (!value &&
+          ((tab === "likes" && field === "liked") ||
+            (tab === "favorites" && field === "favorite")));
+      if (remove) {
+        setItems((rows) => rows.filter((item) => item.id !== v.id));
+        setTotal((n) => Math.max(0, n - 1));
+      } else setItems(patch);
+      if (field === "hidden") notify("已隐藏，可在设置中恢复");
+      if (field === "favorite") notify(value ? "已加入收藏" : "已取消收藏");
     } catch (e) {
-      notify((e as Error).message);
+      const name =
+        field === "favorite" ? "收藏" : field === "hidden" ? "隐藏" : "喜欢";
+      notify((value ? "" : "取消") + name + "失败 · " + (e as Error).message);
+    } finally {
+      mutations.current.delete(key);
     }
   };
-  const like = async (v: Video) => {
-    try {
-      await api("/videos/" + v.id + "/like", "PUT", { value: !v.liked });
-      setItems((rows) =>
-        rows.map((x) => (x.id === v.id ? { ...x, liked: !v.liked } : x)),
-      );
-    } catch (e) {
-      notify((e as Error).message);
+  useEffect(() => {
+    if (selected === null || selected < items.length) return;
+    if (!items.length && next) {
+      void load();
+      return;
     }
-  };
-  const hide = async (v: Video) => {
-    try {
-      await api(`/videos/${v.id}/hidden`, "PUT", { value: true });
-      setItems((rows) => rows.filter((x) => x.id !== v.id));
-      setTotal((n) => Math.max(0, n - 1));
-      setSelected((i) =>
-        items.length < 2 ? null : Math.min(i ?? 0, items.length - 2),
-      );
-      if (items.length < 2) setImmersive(false);
-      notify("已隐藏，可在媒体源中恢复");
-    } catch (e) {
-      notify((e as Error).message);
-    }
-  };
+    setSelected(items.length ? items.length - 1 : null);
+    if (!items.length) closePlayer();
+  }, [items.length, selected, next, load, closePlayer]);
   const open = (
     index: number,
     full = tab !== "explorer" || window.innerWidth < 900,
@@ -284,14 +423,22 @@ export default function App() {
     setSelected(index);
     setImmersive(full);
   };
-  const current = selected === null ? undefined : items[selected];
+  // Never mount the outgoing result as a home player during a page change.
+  const current =
+    selected === null || loadedHome.current !== isHome
+      ? undefined
+      : items[selected];
   const move = (delta: number) => {
     if (Date.now() - lastNavigation.current < 500) return;
     lastNavigation.current = Date.now();
     const i = (selected ?? 0) + delta;
-    if (i >= 0 && i < items.length) setSelected(i);
+    if (i < 0) {
+      notify("已经是第一条");
+      return;
+    }
+    if (i < items.length) setSelected(i);
     else if (next) void load();
-    else if (delta > 0) notify("已到最后一条，刷新可重新开始");
+    else if (delta > 0) notify("已经是最后一条");
   };
   const player = (variant: "immersive" | "preview") =>
     current && (
@@ -303,14 +450,15 @@ export default function App() {
             ? items[(selected ?? 0) + 1]
             : undefined
         }
-        muted={muted}
-        setMuted={setMuted}
+        muted={current.mediaType === "audio" ? audioMuted : muted}
+        setMuted={current.mediaType === "audio" ? setAudioMuted : setMuted}
+        playback={playback.current}
         resume={tab === "history"}
         wheelGesture={wheelGesture}
         onMove={move}
-        onLike={() => void like(current)}
-        onFavorite={() => void favorite(current)}
-        onHide={() => void hide(current)}
+        onLike={() => void update(current, "liked")}
+        onFavorite={() => void update(current, "favorite")}
+        onHide={() => void update(current, "hidden")}
         notify={notify}
         variant={variant}
       />
@@ -319,22 +467,24 @@ export default function App() {
     f.mediaType ||
     f.q ||
     f.kind ||
-    f.sourceId ||
+    (f.sourceId && tab !== "explorer") ||
     f.duration ||
     f.orientation
   );
   const reset = () => {
     setFilters((v) => ({
       ...v,
-      [browseTab]: initialFilters(
-        browseTab === "feed"
-          ? "random"
-          : browseTab === "explorer"
-            ? "title"
-            : "recent",
-      ),
+      [browseTab]: {
+        ...initialFilters(
+          browseTab === "feed"
+            ? "random"
+            : browseTab === "explorer"
+              ? "title"
+              : "recent",
+        ),
+        sourceId: tab === "explorer" ? f.sourceId : "",
+      },
     }));
-    setFolder("");
   };
   return (
     <div
@@ -350,11 +500,9 @@ export default function App() {
           }}
         >
           <span className="brand-icon">
-            <Film size={27} />
+            <Play size={19} fill="currentColor" />
           </span>
-          <span>
-            MyTiktok<small>我的私人视频库</small>
-          </span>
+          <span>MyTiktok</span>
         </a>
         <nav>
           {(
@@ -368,6 +516,13 @@ export default function App() {
           ).map((n) => (
             <button
               className={`nav-item ${tab === n.id || (n.id === "likes" && ["favorites", "history", "explorer"].includes(tab)) ? "active" : ""}`}
+              aria-current={
+                tab === n.id ||
+                (n.id === "likes" &&
+                  ["favorites", "history", "explorer"].includes(tab))
+                  ? "page"
+                  : undefined
+              }
               key={n.id}
               onClick={() => switchTab(n.id)}
             >
@@ -384,35 +539,45 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <div className="sidebar-bottom">
-          <span className="online-dot" />
-          仅属于你的媒体库<small>LOCAL / 115 CLOUD</small>
-        </div>
       </aside>
       <main inert={immersive}>
         {tab === "collect" ? (
           <Collect notify={notify} sources={sources} navigate={switchTab} />
         ) : tab === "sync" ? (
-          <Sync notify={notify} sources={sources} />
+          <Sync
+            notify={notify}
+            sources={sources}
+            setup={(kind) => switchTab("admin", kind)}
+          />
         ) : tab === "admin" ? (
-          <Admin notify={notify} />
+          <Admin
+            invalidate={() => {
+              homeQueue.current = null;
+            }}
+            notify={notify}
+            setup={page.setup}
+            browse={(id) => {
+              setFilters((v) => ({
+                ...v,
+                explorer: { ...initialFilters("title"), sourceId: String(id) },
+              }));
+              go({
+                tab: "explorer",
+                folder: "",
+                homeBrowse: false,
+                sourceId: String(id),
+              });
+            }}
+          />
         ) : (
           <>
             {tab !== "feed" && (
               <>
-                <div className="profile-heading">
-                  <span className="profile-avatar">
-                    <UserRound size={32} />
-                  </span>
-                  <div>
-                    <h1>我的视频</h1>
-                    <p>喜欢的内容，留在这里</p>
-                  </div>
-                </div>
                 <div className="profile-tabs">
                   {(["likes", "favorites", "history", "explorer"] as const).map(
                     (t) => (
                       <button
+                        aria-pressed={tab === t}
                         key={t}
                         className={tab === t ? "active" : ""}
                         onClick={() => switchTab(t)}
@@ -428,60 +593,66 @@ export default function App() {
               <div className="home-toolbar">
                 <button
                   className="icon-button home-search"
-                  aria-label={homeBrowse ? "返回播放" : "检索视频"}
-                  title={homeBrowse ? "返回播放" : "检索视频"}
-                  onClick={() => setHomeBrowse((v) => !v)}
+                  aria-label="搜索媒体"
+                  title="搜索媒体 (/)"
+                  onClick={() => go({ ...page, homeBrowse: true })}
                 >
-                  {homeBrowse ? <ArrowLeft size={21} /> : <Search size={21} />}
+                  <Search size={20} />
+                  <span>搜索媒体</span>
                 </button>
               </div>
             )}
-            <div className="browse-controls">
-              <BrowseFilters
-                onBack={tab === "feed" ? () => setHomeBrowse(false) : undefined}
-                tab={tab}
-                title={titles[tab]}
-                f={f}
-                sources={sources}
-                change={change}
-                refresh={() => setRevision((v) => v + 1)}
-                reset={reset}
-              />
-              <div className="results-heading">
-                <span>
-                  {busy ? "正在检索…" : `${total} 个视频`}
-                  {f.q && <> · “{f.q}”</>}
-                </span>
-                <div className="result-actions">
-                  <div className="view-switch">
-                    <button
-                      aria-label="封面视图"
-                      aria-pressed={layout === "grid"}
-                      onClick={() => setLayout("grid")}
-                    >
-                      <LayoutGrid size={17} />
-                    </button>
-                    <button
-                      aria-label="列表视图"
-                      aria-pressed={layout === "list"}
-                      onClick={() => setLayout("list")}
-                    >
-                      <List size={18} />
-                    </button>
+            {!isHome && (
+              <div className="browse-controls">
+                <BrowseFilters
+                  key={tab + String(homeBrowse)}
+                  onBack={homeBrowse ? () => history.back() : undefined}
+                  expanded={filtersVisible}
+                  setExpanded={setFiltersVisible}
+                  tab={tab}
+                  f={f}
+                  sources={sources}
+                  change={change}
+                  refresh={() => setRevision((v) => v + 1)}
+                  reset={reset}
+                />
+                <div className="results-heading">
+                  <span aria-live="polite">
+                    {busy
+                      ? "正在检索…"
+                      : `${total} ${f.mediaType === "image" ? "张图片" : f.mediaType === "audio" ? "段音频" : f.mediaType === "video" ? "个视频" : "项"}`}
+                  </span>
+                  <div className="result-actions">
+                    <div className="view-switch">
+                      <button
+                        aria-label="封面视图"
+                        aria-pressed={layout === "grid"}
+                        onClick={() => setLayout("grid")}
+                      >
+                        <LayoutGrid size={17} />
+                      </button>
+                      <button
+                        aria-label="列表视图"
+                        aria-pressed={layout === "list"}
+                        onClick={() => setLayout("list")}
+                      >
+                        <List size={18} />
+                      </button>
+                    </div>
+                    {tab !== "feed" && items.length > 0 && (
+                      <button
+                        className="primary start-feed"
+                        disabled={!items.length || busy}
+                        onClick={() => open(0, true)}
+                      >
+                        <Play size={16} fill="currentColor" />
+                        {f.mediaType === "image" ? "浏览" : "播放"}
+                      </button>
+                    )}
                   </div>
-                  {tab !== "feed" && (
-                    <button
-                      className="primary start-feed"
-                      disabled={!items.length || busy}
-                      onClick={() => open(0, true)}
-                    >
-                      <Play size={16} fill="currentColor" />
-                      开始刷视频
-                    </button>
-                  )}
                 </div>
               </div>
-            </div>
+            )}
             {tab === "feed" && !homeBrowse && current && !immersive ? (
               <div className="home-player">{player("immersive")}</div>
             ) : null}
@@ -500,7 +671,7 @@ export default function App() {
                     onClick={() => change({ sourceId: "" })}
                   >
                     <LayoutGrid size={15} />
-                    全部视频
+                    全部媒体
                   </button>
                   {sources
                     .filter((s) => !f.kind || s.kind === f.kind)
@@ -518,7 +689,7 @@ export default function App() {
                   <p>仅显示已入库目录</p>
                 </aside>
               )}
-              <section className="browse-content">
+              <section className="browse-content" aria-busy={busy}>
                 {tab === "explorer" && f.sourceId && (
                   <>
                     <div className="breadcrumbs">
@@ -576,7 +747,7 @@ export default function App() {
                             <Folder size={24} />
                             <span>
                               {d.name}
-                              <small>{d.count} 个视频</small>
+                              <small>{d.count} 项</small>
                             </span>
                             <ChevronRight size={15} />
                           </button>
@@ -601,30 +772,62 @@ export default function App() {
                       重新加载
                     </button>
                   </div>
+                ) : !items.length &&
+                  folders.length > 0 &&
+                  tab === "explorer" &&
+                  !f.q &&
+                  !recursive ? (
+                  <p className="folder-note">
+                    当前目录只有子目录，勾选「包含子目录」可浏览其中的媒体。
+                  </p>
                 ) : items.length === 0 ? (
                   <div className="empty browse-empty">
                     <Film size={42} />
                     <h2>
                       {constrained
-                        ? "没有匹配的视频"
-                        : tab === "favorites"
-                          ? "还没有收藏的视频"
-                          : tab === "history"
-                            ? "还没有观看记录"
-                            : "把喜欢的视频，放在一起"}
+                        ? "没有匹配的媒体"
+                        : !sources.length
+                          ? "添加第一个媒体源"
+                          : tab === "likes"
+                            ? "还没有喜欢的内容"
+                            : tab === "favorites"
+                              ? "还没有收藏"
+                              : tab === "history"
+                                ? "还没有观看记录"
+                                : tab === "explorer" && f.sourceId
+                                  ? "目录中还没有媒体"
+                                  : "暂无可浏览的媒体"}
                     </h2>
                     <p>
                       {constrained
-                        ? "试试其他关键词，或调整筛选条件。"
-                        : "添加本地目录或连接 115，开始你的私人放映。"}
+                        ? "换个关键词，或调整筛选条件。"
+                        : !sources.length
+                          ? "选择本地目录或连接 115 云盘，即可开始浏览。"
+                          : tab === "likes"
+                            ? "播放时点亮爱心，喜欢的内容会出现在这里。"
+                            : tab === "favorites"
+                              ? "点按书签图标，方便下次找到。"
+                              : tab === "history"
+                                ? "看过的内容会在这里保留进度。"
+                                : "请检查媒体源和扫描进度。"}
                     </p>
                     <button
                       className="primary"
-                      onClick={() =>
-                        constrained ? reset() : switchTab("admin")
-                      }
+                      onClick={() => {
+                        if (constrained) reset();
+                        else if (!sources.length) switchTab("admin", "source");
+                        else if (tab === "feed" || tab === "explorer")
+                          switchTab("admin");
+                        else switchTab("feed");
+                      }}
                     >
-                      {constrained ? "清除筛选" : "添加媒体源"}
+                      {constrained
+                        ? "清除筛选"
+                        : !sources.length
+                          ? "添加媒体源"
+                          : tab === "feed" || tab === "explorer"
+                            ? "查看媒体源"
+                            : "去首页看看"}
                     </button>
                   </div>
                 ) : (
@@ -633,9 +836,10 @@ export default function App() {
                       items={items}
                       layout={layout}
                       selected={selected}
+                      history={tab === "history"}
                       explorer={tab === "explorer"}
                       onOpen={open}
-                      onFavorite={favorite}
+                      onFavorite={(v) => update(v, "favorite")}
                     />
                     <div className="load-trigger" ref={loadTrigger}>
                       {next ? (
@@ -658,7 +862,7 @@ export default function App() {
                     <span>快速预览</span>
                     <button
                       className="icon-button"
-                      aria-label="进入竖屏播放"
+                      aria-label="打开播放器"
                       onClick={() => setImmersive(true)}
                     >
                       <Maximize2 size={17} />
@@ -685,13 +889,13 @@ export default function App() {
           tabIndex={-1}
           role="dialog"
           aria-modal="true"
-          aria-label="竖屏刷视频"
+          aria-label="媒体播放器"
         >
           <header className="immersive-header">
             <button
               className="back-button"
               onClick={closePlayer}
-              aria-label="退出刷视频"
+              aria-label="返回列表"
             >
               <ArrowLeft size={22} />
               <span>返回</span>
@@ -714,8 +918,11 @@ export default function App() {
         </div>
       )}
       {toast && (
-        <div className="toast" role="status">
-          <Check size={16} />
+        <div
+          className="toast"
+          role={toast.includes("失败") ? "alert" : "status"}
+        >
+          {toast.includes("失败") && <AlertCircle size={17} />}
           {toast}
         </div>
       )}
