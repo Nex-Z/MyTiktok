@@ -45,6 +45,7 @@ type App struct {
 	ctx           context.Context
 	cancel        context.CancelFunc
 	metadataGate  chan struct{}
+	transcodeGate chan struct{}
 }
 
 func New(cfg Config) (*App, error) {
@@ -61,6 +62,7 @@ func New(cfg Config) (*App, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{db: db, cfg: cfg, qrs: map[string]*qrSession{}, feeds: map[string]*feedSession{}, pendingScan: make(map[int64]bool), running: map[int64]context.CancelFunc{}, ctx: ctx, cancel: cancel, metadataGate: make(chan struct{}, 1)}
+	a.transcodeGate = make(chan struct{}, 1)
 	var cookie string
 	a.providers = a.collectionProviders()
 	a.previews = make(map[int64]*collectionPreview)

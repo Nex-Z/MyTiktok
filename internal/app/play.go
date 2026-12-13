@@ -99,6 +99,10 @@ func (a *App) preparePlayback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) play(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Query().Get("compat") == "1" {
+		a.compatPlayback(w, r)
+		return
+	}
 	id := pathID(r)
 	var sourceID int64
 	var key, playbackKey string

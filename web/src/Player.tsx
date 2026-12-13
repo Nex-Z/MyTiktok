@@ -121,6 +121,13 @@ function PlayerItem({
   const typeLabel = isImage ? "图片" : isAudio ? "音频" : "视频";
   const initial = playback.get(v.id);
   const [retry, setRetry] = useState(0);
+  // Each compatibility stream begins at time zero, even after a server seek.
+  const [compatStart, setCompatStart] = useState<number | null>(null);
+  const compatible = compatStart !== null;
+  const offset = useRef(0);
+  const seekTimer = useRef<number | undefined>(undefined);
+  const resumeStream = useRef(!initial?.paused);
+  useEffect(() => () => clearTimeout(seekTimer.current), []);
   const ref = useRef<HTMLVideoElement>(null),
     lastElement = useRef<HTMLVideoElement | null>(null),
     lastSave = useRef(0),
@@ -248,7 +255,7 @@ function PlayerItem({
     void fetch(`/api/videos/${v.id}/history`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ position: el.currentTime }),
+      body: JSON.stringify({ position: offset.current + el.currentTime }),
       keepalive: true,
     }).catch(() => {});
   }, [v.id]);
@@ -274,7 +281,7 @@ function PlayerItem({
         if (playback.size >= 100)
           playback.delete(playback.keys().next().value!);
         playback.set(v.id, {
-          position: el.currentTime,
+          position: offset.current + el.currentTime,
           paused: el.paused && !resumeAfterInfo.current,
         });
       }
@@ -290,6 +297,7 @@ function PlayerItem({
       const el = ref.current;
       const reusable =
         cloudVideo(v) &&
+        !compatible &&
         played.current &&
         !retry &&
         el?.networkState === HTMLMediaElement.NETWORK_IDLE &&
@@ -298,7 +306,7 @@ function PlayerItem({
         !el.error;
       remember(reusable ? v.id : undefined);
     },
-    [save, remember, retry, v.id, v.kind, v.mediaType],
+    [save, remember, retry, v.id, v.kind, v.mediaType, compatible],
   );
   useEffect(() => {
     if (preloading) return;
@@ -344,7 +352,7 @@ function PlayerItem({
   }, [save, move, retry, variant, preloading]);
   useEffect(() => {
     const el = ref.current;
-    if (!el || !cloudVideo(v)) return;
+    if (!el || (!cloudVideo(v) && !compatible)) return;
     return () => {
       // Stop downloads for skipped videos, but leave a promoted node intact.
       if (!el.isConnected) {
@@ -352,8 +360,9 @@ function PlayerItem({
         el.load();
       }
     };
-  }, [retry, v.kind, v.mediaType]);
-  const autoPlay = !preloading && (!initial?.paused || retry > 0);
+  }, [retry, v.kind, v.mediaType, compatible]);
+  const autoPlay = !preloading &&
+    (compatible ? resumeStream.current : !initial?.paused || retry > 0);
   useLayoutEffect(() => {
     // Metadata and the first frame may have arrived while hidden.
     const el = ref.current;
@@ -363,7 +372,7 @@ function PlayerItem({
       void el.play().catch(() => setBlocked(true));
   }, [preloading, autoPlay, onReady, v.id]);
   useEffect(() => {
-    if (!cloudVideo(v) || stage !== 0 || failure || !autoPlay) return;
+    if (compatible || !cloudVideo(v) || stage !== 0 || failure || !autoPlay) return;
     const el = ref.current;
     if (!el || el.readyState >= 2) return;
     // Some CDN connections stall without reporting a media error.
@@ -374,7 +383,7 @@ function PlayerItem({
       }
     }, 3000);
     return () => clearTimeout(timer);
-  }, [autoPlay, stage, failure, retry, v.kind, v.mediaType]);
+  }, [autoPlay, stage, failure, retry, v.kind, v.mediaType, compatible]);
   const toggle = () => {
     if (Date.now() < suppressClickUntil.current) return;
     const el = ref.current;
@@ -395,13 +404,62 @@ function PlayerItem({
     reveal();
     toggle();
   };
+  const startCompatible = (at: number, play = !initial?.paused || retry > 0) => {
+    const start = at > 0 && (!duration || at < duration) ? at : 0;
+    resumeStream.current = play;
+    played.current = false;
+    lastSave.current = 0;
+    offset.current = start;
+    setPosition(start);
+    setFailure("");
+    setBlocked(false);
+    setPlaying(false);
+    setCompatStart(start);
+  };
+  const seek = (p: number) => {
+    reveal();
+    setPosition(p);
+    const el = ref.current;
+    if (!el) return;
+    if (!compatible) {
+      el.currentTime = p;
+      return;
+    }
+    // The fragmented stream isn't byte-seekable. Coalesce a slider drag
+    // into one new FFmpeg request and keep times relative to the original.
+    clearTimeout(seekTimer.current);
+    seekTimer.current = window.setTimeout(() => {
+      seekTimer.current = undefined;
+      if (p === compatStart) el.load();
+      else startCompatible(p, !el.paused);
+    }, 200);
+  };
+  const missingPicture = (el: HTMLVideoElement) => {
+    // Some browsers accept the AAC track but silently ignore HEVC.
+    if (isAudio || compatible || el.videoWidth || el.videoHeight) return false;
+    el.pause();
+    startCompatible(attemptPosition.current);
+    return true;
+  };
   const fail = () => {
     if (mode === "previous") {
       remember();
       return;
     }
     const el = ref.current;
-    if (el) attemptPosition.current = el.currentTime || attemptPosition.current;
+    if (el)
+      attemptPosition.current = offset.current + el.currentTime || attemptPosition.current;
+    if (compatible) {
+      setFailure("兼容播放失败，请稍后重试或检查源文件。");
+      return;
+    }
+    const error = el?.error;
+    const unsupported = error?.code === 4 &&
+      (v.kind === "local" || /NO_SUPPORTED_STREAMS|unsupported codec/i.test(error.message));
+    if (!isAudio && !isImage && (error?.code === 3 || unsupported)) {
+      startCompatible(attemptPosition.current);
+      return;
+    }
     if (!isImage && el?.error?.code === 3) {
       setFailure(typeLabel + "编码不兼容或文件损坏，请切换下一条");
       return;
@@ -416,7 +474,10 @@ function PlayerItem({
         : "暂时无法播放。请检查媒体源连接或" + typeLabel + "编码。",
     );
   };
-  const src = `/api/videos/${v.id}/play?${stage === 1 ? "proxy=1" : ""}`;
+  const playURL = `/api/videos/${v.id}/play?`;
+  const src = compatible
+    ? preloading ? undefined : playURL + "compat=1&start=" + compatStart
+    : playURL + (stage === 1 ? "proxy=1" : "");
   return (
     <div
       ref={shell}
@@ -542,7 +603,12 @@ function PlayerItem({
               poster={preloading ? undefined : v.cover || undefined}
               muted={preloading || muted}
               playsInline
-              loop
+              loop={!compatible}
+              onEnded={() => {
+                if (!compatible || preloading) return;
+                startCompatible(0, true);
+                if (compatStart === 0) ref.current?.load();
+              }}
               preload={mode === "previous" ? "none" : "auto"}
               onProgress={(event) => {
                 if (mode === "previous" &&
@@ -553,8 +619,10 @@ function PlayerItem({
               onLoadedMetadata={() => {
                 const el = ref.current;
                 if (!el) return;
-                if (Number.isFinite(el.duration)) setDuration(el.duration);
+                if (!compatible && Number.isFinite(el.duration)) setDuration(el.duration);
+                if (missingPicture(el)) return;
                 if (
+                  !compatible &&
                   attemptPosition.current > 0 &&
                   attemptPosition.current < el.duration
                 )
@@ -571,6 +639,7 @@ function PlayerItem({
                   ref.current?.pause();
                   return;
                 }
+                if (ref.current && missingPicture(ref.current)) return;
                 onReady(v.id);
                 played.current = true;
                 setPlaying(true);
@@ -585,8 +654,8 @@ function PlayerItem({
               onTimeUpdate={() => {
                 if (preloading) return;
                 const el = ref.current;
-                if (!el) return;
-                setPosition(el.currentTime);
+                if (!el || seekTimer.current !== undefined) return;
+                setPosition(offset.current + el.currentTime);
                 if (played.current && Date.now() - lastSave.current > 5000) {
                   save();
                   lastSave.current = Date.now();
@@ -640,11 +709,17 @@ function PlayerItem({
                     onClick={() => {
                       setFailure("");
                       setStage(0);
+                      if (compatible) startCompatible(attemptPosition.current, true);
                       setRetry((n) => n + 1);
                     }}
                   >
                     重试
                   </button>
+                  {!compatible && !isAudio && !isImage && (
+                    <button className="secondary" onClick={() => startCompatible(attemptPosition.current, true)}>
+                      兼容播放
+                    </button>
+                  )}
                   <button className="primary" onClick={() => move(1)}>
                     下一条
                   </button>
@@ -661,7 +736,7 @@ function PlayerItem({
             </div>
           )}
           {!preloading && <div className="video-bottom">
-            <h2>{v.title}</h2>
+            <h2>{compatible && "兼容播放 · "}{v.title}</h2>
             {!isImage && (
               <div className="transport">
                 <span>{time(position)}</span>
@@ -672,12 +747,7 @@ function PlayerItem({
                   max={duration || 1}
                   step="0.1"
                   value={Math.min(position, duration || 1)}
-                  onChange={(e) => {
-                    reveal();
-                    const p = Number(e.target.value);
-                    if (ref.current) ref.current.currentTime = p;
-                    setPosition(p);
-                  }}
+                  onChange={(e) => seek(Number(e.target.value))}
                 />
                 <span>{time(duration)}</span>
               </div>
@@ -793,6 +863,18 @@ function PlayerItem({
         </header>
         <VideoDetails video={v} duration={duration} />
         <div className="sheet-tools">
+          {!compatible && !isAudio && !isImage && (
+            <button
+              className="secondary"
+              onClick={() => {
+                resumeAfterInfo.current = false;
+                setShowInfo(false);
+                startCompatible(ref.current?.currentTime || attemptPosition.current, true);
+              }}
+            >
+              兼容播放
+            </button>
+          )}
           <button
             className="secondary"
             onClick={() => {
