@@ -429,22 +429,27 @@ export default function App() {
       ? undefined
       : items[selected];
   const move = (delta: number) => {
-    if (Date.now() - lastNavigation.current < 500) return;
+    if (Date.now() - lastNavigation.current < 500) return false;
     lastNavigation.current = Date.now();
     const i = (selected ?? 0) + delta;
     if (i < 0) {
       notify("已经是第一条");
-      return;
+      return false;
     }
-    if (i < items.length) setSelected(i);
-    else if (next) void load();
+    if (i < items.length) {
+      setSelected(i);
+      return true;
+    }
+    if (next) void load();
     else if (delta > 0) notify("已经是最后一条");
+    return false;
   };
   const player = (variant: "immersive" | "preview") =>
     current && (
       <Player
-        key={current.id + variant}
+        key={variant}
         video={current}
+        previousVideo={variant === "immersive" ? items[(selected ?? 0) - 1] : undefined}
         nextVideo={
           immersive || (tab === "feed" && !homeBrowse)
             ? items[(selected ?? 0) + 1]

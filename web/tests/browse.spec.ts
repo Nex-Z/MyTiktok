@@ -32,6 +32,143 @@ async function seed(request: APIRequestContext) {
   });
   return source;
 }
+test("115 swipe plays buffered frames without reopening the stream", async ({
+  page,
+  request,
+}) => {
+  await seed(request);
+  const feed = await (await request.get("/api/feed?sort=title")).json();
+  const items = feed.items
+    .slice(0, 3)
+    .map((v: object) => ({ ...v, kind: "p115" }));
+  await page.route("**/api/feed?*", (route) =>
+    route.fulfill({ json: { items, next: "", total: items.length } }),
+  );
+  const requests: number[] = [];
+  const watched: number[] = [];
+  await page.route("**/api/videos/*/history", (route) => {
+    watched.push(Number(route.request().url().split("/").at(-2)));
+    return route.fulfill({ status: 204 });
+  });
+  await page.route("**/api/videos/*/play*", async (route) => {
+    const id = Number(route.request().url().split("/").at(-2));
+    requests.push(id);
+    // A second cold start cannot succeed, even via the proxy.
+    if (requests.indexOf(id) !== requests.length - 1) return route.abort();
+    await route.continue();
+  });
+  await page.goto("/");
+  const video = page.locator(".video-shell video");
+  await expect.poll(() => watched.includes(items[0].id)).toBe(true);
+  for (const [i, item] of items.entries()) {
+    if (i === 0) continue;
+    const next = page.locator(".preload video");
+    await expect.poll(() => requests).toEqual(items.slice(0, i + 1).map((v) => v.id));
+    await expect
+      .poll(() => next.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(2);
+    await expect(next).toHaveJSProperty("paused", true);
+    await expect(next).toHaveJSProperty("muted", true);
+    expect(watched).not.toContain(item.id);
+    const buffered = await next.elementHandle();
+    // The navigation gesture guard allows one move per 500 ms.
+    if (i > 1) await page.waitForTimeout(520);
+    await page.keyboard.press("ArrowDown");
+    await expect(video).toHaveAttribute("src", new RegExp("/" + item.id + "/play"));
+    expect(await video.evaluate((el, warm) => el === warm, buffered)).toBe(true);
+    await expect.poll(() => watched.includes(item.id)).toBe(true);
+    expect(requests.filter((id) => id === item.id)).toHaveLength(1);
+  }
+  await expect(page.locator(".preload video")).toHaveCount(0);
+});
+
+test("115 quick return keeps the idle video, pause and position without another download", async ({
+  page,
+  request,
+}) => {
+  await seed(request);
+  const feed = await (await request.get("/api/feed?sort=title")).json();
+  const items = feed.items.slice(0, 2).map((v: object) => ({ ...v, kind: "p115" }));
+  await page.route("**/api/feed?*", (route) =>
+    route.fulfill({ json: { items, next: "", total: 2 } }),
+  );
+  const streams: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname.endsWith("/play")) streams.push(r.url());
+  });
+  await page.clock.install();
+  await page.goto("/");
+  const active = page.locator(".video-shell video");
+  await expect.poll(() => active.evaluate(
+    (v: HTMLVideoElement) => v.currentTime,
+  )).toBeGreaterThan(0);
+  const first = await active.elementHandle();
+  await page.keyboard.press("Space");
+  await page.getByLabel("播放进度").fill("3");
+  await page.getByLabel("播放进度").blur();
+  await expect(active).toHaveJSProperty("networkState", 1);
+  await expect(active).toHaveJSProperty("seeking", false);
+  await page.keyboard.press("ArrowDown");
+  await expect(active).toHaveJSProperty("paused", false);
+  await expect(active).toHaveJSProperty("networkState", 1);
+  const second = await active.elementHandle();
+  await page.waitForTimeout(550);
+  await page.keyboard.press("ArrowUp");
+  await expect(active).toHaveJSProperty("paused", true);
+  expect(await active.evaluate((el, old) => el === old, first)).toBe(true);
+  expect(await active.evaluate((v: HTMLVideoElement) => v.currentTime)).toBeCloseTo(3, 1);
+  expect(await page.locator("video").evaluateAll(
+    (vs) => vs.every((v) => (v as HTMLVideoElement).paused),
+  )).toBe(true);
+  await page.waitForTimeout(550);
+  await page.keyboard.press("ArrowDown");
+  await expect(active).toHaveJSProperty("paused", false);
+  expect(await active.evaluate((el, old) => el === old, second)).toBe(true);
+  const previous = page.locator(".previous-buffer video");
+  await expect(previous).toHaveJSProperty("paused", true);
+  await expect(previous).toHaveJSProperty("muted", true);
+  await expect(previous).toHaveAttribute("preload", "none");
+  if (test.info().project.name === "mobile") {
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(active).toHaveJSProperty("paused", true);
+  } else {
+    await page.clock.fastForward(16000);
+    await expect(active).toHaveJSProperty("paused", false);
+  }
+  await expect(previous).toHaveCount(0);
+  await expect(page.locator("video")).toHaveCount(1);
+  expect(streams).toHaveLength(2);
+});
+
+test("115 stalled direct connection switches to the NAS proxy once", async ({
+  page,
+  request,
+}) => {
+  await seed(request);
+  const feed = await (await request.get("/api/feed?sort=title")).json();
+  const item = { ...feed.items[0], kind: "p115" };
+  await page.route("**/api/feed?*", (route) =>
+    route.fulfill({ json: { items: [item], next: "", total: 1 } }),
+  );
+  const attempts: string[] = [];
+  await page.route("**/api/videos/*/play*", (route) => {
+    const query = new URL(route.request().url()).search;
+    attempts.push(query);
+    // Leave the direct request pending without a network error.
+    if (query === "?proxy=1") return route.continue();
+  });
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await expect
+    .poll(() => page.locator(".video-shell video").evaluate(
+      (v: HTMLVideoElement) => v.currentTime,
+    ), { timeout: 6500 })
+    .toBeGreaterThan(0);
+  expect(attempts).toEqual(["", "?proxy=1"]);
+});
+
 test("search, filters, indexed folders and quick preview", async ({
   page,
   request,

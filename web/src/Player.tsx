@@ -27,8 +27,71 @@ import VideoDetails from "./VideoDetails";
 import { useBackLayer } from "./useNavigation";
 
 export type Playback = { position: number; paused: boolean };
+type PlayerMode = "current" | "previous" | "next";
 
-export default function Player({
+type PlayerProps = {
+  playback: Map<number, Playback>;
+  video: Video;
+  previousVideo?: Video;
+  nextVideo?: Video;
+  muted: boolean;
+  setMuted: (v: boolean) => void;
+  resume: boolean;
+  onMove: (d: number) => boolean;
+  onFavorite: () => void;
+  onLike: () => void;
+  onHide: () => void;
+  notify: (s: string) => void;
+  wheelGesture: { current: number };
+  variant?: "immersive" | "preview";
+};
+
+function cloudVideo(v?: Video) {
+  return v?.kind === "p115" && (!v.mediaType || v.mediaType === "video");
+}
+
+export default function Player(props: PlayerProps) {
+  const { video, previousVideo, nextVideo } = props;
+  const [readyId, setReadyId] = useState<number>();
+  const [recent, setRecent] = useState<number>();
+  const previous = previousVideo?.id === recent ? previousVideo : undefined;
+  useEffect(() => {
+    if (!previous) return;
+    const release = () => setRecent(undefined);
+    const timer = window.setTimeout(release, 15000);
+    document.addEventListener("visibilitychange", release);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", release);
+    };
+  }, [previous?.id]);
+  // Keep the keyed video in place when it becomes current. Recreating it
+  // would repeat the redirect and the CDN's range requests for the MP4 index.
+  const item = (v: Video, mode: PlayerMode) => (
+    <PlayerItem
+      key={v.id}
+      {...props}
+      video={v}
+      nextVideo={mode === "current" ? nextVideo : undefined}
+      mode={mode}
+      onReady={setReadyId}
+      remember={setRecent}
+    />
+  );
+  return (
+    <>
+      {previous && item(previous, "previous")}
+      {item(video, "current")}
+      {nextVideo &&
+        (readyId === video.id || recent === nextVideo.id) &&
+        nextVideo.id !== video.id &&
+        cloudVideo(nextVideo) &&
+        item(nextVideo, "next")}
+    </>
+  );
+}
+
+function PlayerItem({
   playback,
   video: v,
   nextVideo,
@@ -42,27 +105,21 @@ export default function Player({
   notify,
   wheelGesture,
   variant = "immersive",
-}: {
-  playback: Map<number, Playback>;
-  video: Video;
-  nextVideo?: Video;
-  muted: boolean;
-  setMuted: (v: boolean) => void;
-  resume: boolean;
-  onMove: (d: number) => void;
-  onFavorite: () => void;
-  onLike: () => void;
-  onHide: () => void;
-  notify: (s: string) => void;
-  wheelGesture: { current: number };
-  variant?: "immersive" | "preview";
+  mode,
+  onReady,
+  remember,
+}: PlayerProps & {
+  mode: PlayerMode;
+  onReady: (id: number) => void;
+  remember: (id?: number) => void;
 }) {
+  const preloading = mode !== "current";
   const zoom = useMediaZoom();
   const isImage = v.mediaType === "image",
     isAudio = v.mediaType === "audio";
   const MediaTag = isAudio ? "audio" : "video";
   const typeLabel = isImage ? "图片" : isAudio ? "音频" : "视频";
-  const [initial] = useState(() => playback.get(v.id));
+  const initial = playback.get(v.id);
   const [retry, setRetry] = useState(0);
   const ref = useRef<HTMLVideoElement>(null),
     lastElement = useRef<HTMLVideoElement | null>(null),
@@ -80,9 +137,9 @@ export default function Player({
     [position, setPosition] = useState(0),
     [duration, setDuration] = useState(v?.duration || 0);
   useEffect(() => {
-    if (!isPlaying || !nextVideo || nextVideo.kind !== "p115") return;
+    if (!isPlaying || nextVideo?.kind !== "p115" || cloudVideo(nextVideo)) return;
     void fetch(`/api/videos/${nextVideo.id}/prepare`).catch(() => {});
-  }, [isPlaying, nextVideo?.id, nextVideo?.kind]);
+  }, [isPlaying, nextVideo?.id, nextVideo?.kind, nextVideo?.mediaType]);
   const shell = useRef<HTMLDivElement>(null);
   const [compact, setCompact] = useState(false),
     [wide, setWide] = useState(false);
@@ -100,6 +157,7 @@ export default function Player({
     setActivity((n) => n + 1);
   };
   useEffect(() => {
+    if (preloading) return;
     const media = matchMedia("(pointer: coarse), (max-width: 700px)");
     const update = () => {
       setCompact(media.matches);
@@ -114,8 +172,9 @@ export default function Player({
       media.removeEventListener("change", update);
       window.removeEventListener("resize", update);
     };
-  }, []);
+  }, [preloading]);
   useEffect(() => {
+    if (preloading) return;
     const release = () => setInteracting(false);
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
@@ -123,7 +182,7 @@ export default function Player({
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
     };
-  }, []);
+  }, [preloading]);
   const fullscreen = async () => {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -208,6 +267,7 @@ export default function Player({
   };
   useBackLayer(showInfo, closeInfo);
   useLayoutEffect(() => {
+    if (preloading) return;
     const el = ref.current;
     return () => {
       if (el && (played.current || el.readyState >= 1)) {
@@ -219,17 +279,29 @@ export default function Player({
         });
       }
     };
-  }, [v.id, playback, retry]);
+  }, [v.id, playback, retry, preloading]);
   const move = useCallback(
     (d: number) => {
       if (Date.now() - lastMove.current < 500) return;
       lastMove.current = Date.now();
       save();
-      moveRef.current(d);
+      if (!moveRef.current(d)) return;
+      // Only keep an already idle buffer. Never start a previous-video fetch.
+      const el = ref.current;
+      const reusable =
+        cloudVideo(v) &&
+        played.current &&
+        !retry &&
+        el?.networkState === HTMLMediaElement.NETWORK_IDLE &&
+        el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+        !el.seeking &&
+        !el.error;
+      remember(reusable ? v.id : undefined);
     },
-    [save],
+    [save, remember, retry, v.id, v.kind, v.mediaType],
   );
   useEffect(() => {
+    if (preloading) return;
     const el = ref.current;
     lastElement.current = el;
     const key = (e: KeyboardEvent) => {
@@ -263,13 +335,46 @@ export default function Player({
     window.addEventListener("pagehide", save);
     return () => {
       save();
+      lastSave.current = 0;
       el?.pause();
       window.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", visibility);
       window.removeEventListener("pagehide", save);
     };
-  }, [save, move, retry, variant]);
-  if (!v) return null;
+  }, [save, move, retry, variant, preloading]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !cloudVideo(v)) return;
+    return () => {
+      // Stop downloads for skipped videos, but leave a promoted node intact.
+      if (!el.isConnected) {
+        el.removeAttribute("src");
+        el.load();
+      }
+    };
+  }, [retry, v.kind, v.mediaType]);
+  const autoPlay = !preloading && (!initial?.paused || retry > 0);
+  useLayoutEffect(() => {
+    // Metadata and the first frame may have arrived while hidden.
+    const el = ref.current;
+    if (preloading || !el) return;
+    if (!autoPlay && el.readyState >= 2) onReady(v.id);
+    if (autoPlay && el.readyState >= 1 && el.paused)
+      void el.play().catch(() => setBlocked(true));
+  }, [preloading, autoPlay, onReady, v.id]);
+  useEffect(() => {
+    if (!cloudVideo(v) || stage !== 0 || failure || !autoPlay) return;
+    const el = ref.current;
+    if (!el || el.readyState >= 2) return;
+    // Some CDN connections stall without reporting a media error.
+    const timer = setTimeout(() => {
+      if (!played.current && el.readyState < 2 && !el.error) {
+        attemptPosition.current = el.currentTime || attemptPosition.current;
+        setStage(1);
+      }
+    }, 3000);
+    return () => clearTimeout(timer);
+  }, [autoPlay, stage, failure, retry, v.kind, v.mediaType]);
   const toggle = () => {
     if (Date.now() < suppressClickUntil.current) return;
     const el = ref.current;
@@ -291,6 +396,10 @@ export default function Player({
     toggle();
   };
   const fail = () => {
+    if (mode === "previous") {
+      remember();
+      return;
+    }
     const el = ref.current;
     if (el) attemptPosition.current = el.currentTime || attemptPosition.current;
     if (!isImage && el?.error?.code === 3) {
@@ -311,10 +420,15 @@ export default function Player({
   return (
     <div
       ref={shell}
-      className={`player-layout ${showBeside ? "portrait-details" : ""} ${isImage ? "image-player" : isAudio ? "audio-player" : ""} ${variant} ${v.width > v.height ? "landscape" : "portrait"} ${compact ? "touch-player" : ""} ${wide ? "touch-wide" : ""} ${controlsVisible ? "controls-visible" : "controls-hidden"}`}
+      hidden={preloading}
+      className={
+        preloading
+          ? mode === "next" ? "preload" : "previous-buffer"
+          : `player-layout ${showBeside ? "portrait-details" : ""} ${isImage ? "image-player" : isAudio ? "audio-player" : ""} ${variant} ${v.width > v.height ? "landscape" : "portrait"} ${compact ? "touch-player" : ""} ${wide ? "touch-wide" : ""} ${controlsVisible ? "controls-visible" : "controls-hidden"}`
+      }
     >
       <section
-        className="stage"
+        className={preloading ? undefined : "stage"}
         onPointerDownCapture={(e) => {
           if ((e.target as HTMLElement).closest("button,input")) {
             reveal();
@@ -327,7 +441,7 @@ export default function Player({
         onPointerCancel={() => setInteracting(false)}
       >
         <div
-          className="video-shell"
+          className={preloading ? undefined : "video-shell"}
           onWheel={(e) => {
             if (zoom.view.scale > 1) return;
             const now = Date.now();
@@ -407,6 +521,7 @@ export default function Player({
               style={zoom.style}
               onClick={reveal}
               onLoad={() => {
+                onReady(v.id);
                 void fetch("/api/videos/" + v.id + "/history", {
                   method: "PUT",
                   headers: { "Content-Type": "application/json" },
@@ -424,12 +539,17 @@ export default function Player({
                 ref.current = el as HTMLVideoElement | null;
               }}
               src={src}
-              poster={v.cover || undefined}
-              muted={muted}
+              poster={preloading ? undefined : v.cover || undefined}
+              muted={preloading || muted}
               playsInline
               loop
-              preload="auto"
-              autoPlay={!initial?.paused || retry > 0}
+              preload={mode === "previous" ? "none" : "auto"}
+              onProgress={(event) => {
+                if (mode === "previous" &&
+                    event.currentTarget.networkState === HTMLMediaElement.NETWORK_LOADING)
+                  remember();
+              }}
+              autoPlay={autoPlay}
               onLoadedMetadata={() => {
                 const el = ref.current;
                 if (!el) return;
@@ -439,11 +559,19 @@ export default function Player({
                   attemptPosition.current < el.duration
                 )
                   el.currentTime = attemptPosition.current;
-                if (!initial?.paused || retry > 0)
+                if (autoPlay)
                   void el.play().catch(() => setBlocked(true));
                 else setBlocked(false);
               }}
+              onLoadedData={() => {
+                if (!preloading && !autoPlay) onReady(v.id);
+              }}
               onPlaying={() => {
+                if (preloading) {
+                  ref.current?.pause();
+                  return;
+                }
+                onReady(v.id);
                 played.current = true;
                 setPlaying(true);
                 setBlocked(false);
@@ -455,6 +583,7 @@ export default function Player({
               }}
               onPause={() => setPlaying(false)}
               onTimeUpdate={() => {
+                if (preloading) return;
                 const el = ref.current;
                 if (!el) return;
                 setPosition(el.currentTime);
@@ -487,7 +616,7 @@ export default function Player({
               恢复缩放
             </button>
           )}
-          {!isImage &&
+          {!preloading && !isImage &&
             !isPlaying &&
             (played.current || initial?.paused) &&
             !blocked &&
@@ -500,7 +629,7 @@ export default function Player({
                 <Play size={64} fill="currentColor" />
               </button>
             )}
-          {(blocked || failure) && (
+          {!preloading && (blocked || failure) && (
             <div className="play-message">
               {failure ? (
                 <>
@@ -531,7 +660,7 @@ export default function Player({
               )}
             </div>
           )}
-          <div className="video-bottom">
+          {!preloading && <div className="video-bottom">
             <h2>{v.title}</h2>
             {!isImage && (
               <div className="transport">
@@ -553,9 +682,9 @@ export default function Player({
                 <span>{time(duration)}</span>
               </div>
             )}
-          </div>
+          </div>}
         </div>
-        <aside className="player-actions">
+        {!preloading && <aside className="player-actions">
           {!isImage && (
             <button
               className="action mute-action"
@@ -610,7 +739,7 @@ export default function Player({
           <button className="round" onClick={() => move(1)} aria-label="下一条">
             <ArrowDown />
           </button>
-        </aside>
+        </aside>}
         {nextVideo &&
           nextVideo.kind !== "p115" &&
           nextVideo.mediaType !== "image" && (
@@ -622,7 +751,7 @@ export default function Player({
             />
           )}
       </section>
-      <div className="desktop-video-details">
+      {!preloading && <div className="desktop-video-details">
         {variant === "preview" || showBeside ? (
           <VideoDetails video={v} duration={duration} />
         ) : (
@@ -638,8 +767,8 @@ export default function Player({
             <span>查看详情</span>
           </button>
         )}
-      </div>
-      <dialog
+      </div>}
+      {!preloading && <dialog
         className="info-sheet"
         ref={infoDialog}
         aria-label={typeLabel + "基础信息"}
@@ -675,7 +804,7 @@ export default function Player({
             隐藏{typeLabel}
           </button>
         </div>
-      </dialog>
+      </dialog>}
     </div>
   );
 }
