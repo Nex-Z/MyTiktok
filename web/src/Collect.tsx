@@ -232,6 +232,7 @@ export default function Collect({ sources, notify, navigate }: Props) {
     status?.providers[0];
   const local = sources.filter((s) => s.kind === "local");
   const likes = provider?.id === "x-likes";
+  const isX = provider?.id === "x" || likes;
   const loginTasks = (status?.tasks ?? []).filter(
     (t) =>
       t.id !== task?.id && (t.provider === "x" || t.provider === "x-likes"),
@@ -442,6 +443,23 @@ export default function Collect({ sources, notify, navigate }: Props) {
                 onSubmit={(e) => {
                   e.preventDefault();
                   const f = new FormData(e.currentTarget);
+                  let cookie = f.get("cookie") || "";
+                  if (isX && !reuse && provider.credential) {
+                    const token = String(f.get("auth_token") ?? "").trim();
+                    const ct0 = String(f.get("ct0") ?? "").trim();
+                    if (token || ct0 || !task) {
+                      for (const [name, value] of [["auth_token", token], ["ct0", ct0]]) {
+                        if (!value || /[;\s]/.test(value) || /^(auth_token|ct0)=/i.test(value)) {
+                          const field = e.currentTarget.elements.namedItem(name) as HTMLInputElement;
+                          field.setCustomValidity(`请填写 ${name} 的值，无需包含字段名。更新时请同时填写两项。`);
+                          field.reportValidity();
+                          field.setCustomValidity("");
+                          return;
+                        }
+                      }
+                      cookie = `auth_token=${token}; ct0=${ct0}`;
+                    }
+                  }
                   void action(
                     "",
                     task ? "PUT" : "POST",
@@ -454,7 +472,7 @@ export default function Collect({ sources, notify, navigate }: Props) {
                       minutes: Number(f.get("minutes")),
                       lookback: Number(f.get("lookback")),
                       enabled: f.has("enabled"),
-                      cookie: f.get("cookie") || "",
+                      cookie,
                       reuseTaskId: reuse?.id,
                     },
                     "采集配置已保存",
@@ -539,28 +557,28 @@ export default function Collect({ sources, notify, navigate }: Props) {
                   )}
                   {provider.credential && !reuse && (
                     <>
-                      <label className="field">
-                        {provider.credential}
-                        <input
-                          name="cookie"
-                          type="password"
-                          key={provider.id}
-                          required={!task}
-                          autoComplete="off"
-                          placeholder={
-                            task ? "已保存，留空保持原值" : provider.hint
-                          }
-                        />
-                      </label>
-                      {(provider.id === "x" || likes) && (
+                      {(isX ? ["auth_token", "ct0"] : ["cookie"]).map((name) => (
+                        <label className="field" key={provider.id + name}>
+                          {isX ? name : provider.credential}
+                          <input
+                            name={name}
+                            type="password"
+                            required={!task}
+                            autoComplete="off"
+                            placeholder={isX
+                              ? task ? "两项都留空则保留原登录" : `只粘贴 ${name} 的值`
+                              : task ? "已保存，留空保持原值" : provider.hint}
+                          />
+                        </label>
+                      ))}
+                      {isX && (
                         <details className="x-cookie-help">
                           <summary>如何获取 Cookie？多久换一次？</summary>
                           <ol>
                             <li>用电脑上的 Chrome 或 Edge 登录 x.com，按 F12。</li>
                             <li>打开「应用程序（Application）」→「存储」→「Cookie」→ https://x.com。</li>
-                            <li>复制 auth_token 和 ct0 的值，替换下方示例中的 A 和 B，整行粘贴到上方输入框。</li>
+                            <li>分别复制 auth_token 和 ct0 的「值（Value）」，粘贴到对应输入框，不用加字段名或分号。</li>
                           </ol>
-                          <code>auth_token=A; ct0=B</code>
                           <p>保存后点「测试连接」。连接正常就不用定期更换。退出该会话或提示登录失效时，重新登录并更新这两个值。</p>
                           <p>Cookie 可用于登录，请勿分享或截图。</p>
                         </details>

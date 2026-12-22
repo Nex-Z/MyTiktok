@@ -31,7 +31,7 @@ test("bookmarks setup, schedule, progress and stop", async ({ page }, info) => {
       expect(req.method()).toBe(config.sourceId ? "PUT" : "POST");
       const { cookie, ...next } = req.postDataJSON();
       expect(next.sourceId).toBe(local.id);
-      if (!config.sourceId) expect(cookie).toBe("ct0=mock; auth_token=fake");
+      if (!config.sourceId) expect(cookie).toBe("auth_token=fake; ct0=mock");
       config = { ...config, ...next, id: 1, name: next.name || "X 收藏" };
       return r.fulfill({ json: { ok: true } });
     }
@@ -96,11 +96,11 @@ test("bookmarks setup, schedule, progress and stop", async ({ page }, info) => {
   });
   await page.goto("/");
   await page.getByRole("button", { name: "采集", exact: true }).click();
-  const input = page.getByLabel("X Cookie");
+  const input = page.getByLabel("auth_token", { exact: true });
   await expect(input).toBeVisible();
   const help = page.getByText("如何获取 Cookie？多久换一次？");
   await help.click();
-  await expect(page.getByText("auth_token=A; ct0=B")).toBeVisible();
+  await expect(page.getByText("不用加字段名或分号")).toBeVisible();
   await help.click();
   await expect(
     page.getByLabel("保存到本地媒体源").getByRole("option"),
@@ -116,7 +116,8 @@ test("bookmarks setup, schedule, progress and stop", async ({ page }, info) => {
     path: `../artifacts/${info.project.name}-collect.png`,
     fullPage: true,
   });
-  await input.fill("ct0=mock; auth_token=fake");
+  await input.fill(" fake ");
+  await page.getByLabel("ct0", { exact: true }).fill("mock");
   await page.getByRole("button", { name: "保存配置" }).click();
   await page.getByRole("button", { name: "测试连接" }).click();
   await expect(page.getByText("书签读取正常，本次未下载")).toBeVisible();
@@ -487,10 +488,10 @@ test("likes reuse a saved X login without exposing the cookie", async ({
   await page.getByLabel("采集来源").selectOption("x-likes");
   await expect(page.getByLabel("书签文件夹 ID")).toHaveCount(0);
   await expect(page.getByLabel("X 登录信息")).toHaveValue("7");
-  await expect(page.getByLabel("X Cookie")).toHaveCount(0);
+  await expect(page.getByLabel("auth_token", { exact: true })).toHaveCount(0);
   await page.getByLabel("我的 X 用户名").fill("@own_name");
   await page.getByLabel("X 登录信息").selectOption("0");
-  await expect(page.getByLabel("X Cookie")).toBeEmpty();
+  await expect(page.getByLabel("auth_token", { exact: true })).toBeEmpty();
   await page.getByLabel("X 登录信息").selectOption("7");
   await page.screenshot({
     path: "../artifacts/" + info.project.name + "-likes.png",
@@ -600,7 +601,7 @@ test("one saved likes task stays editable and protects its media source", async 
     page.getByRole("heading", { name: "编辑采集任务" }),
   ).toBeVisible();
   await expect(page.getByLabel("我的 X 用户名")).toHaveValue(task.scope);
-  await expect(page.getByLabel("X Cookie")).toBeEmpty();
+  await expect(page.getByLabel("auth_token", { exact: true })).toBeEmpty();
   await page.getByLabel("检查最近喜欢（条）").fill("20");
   await page.getByLabel("采集间隔（分钟）").fill("60");
   await page.getByRole("button", { name: "保存配置" }).click();
