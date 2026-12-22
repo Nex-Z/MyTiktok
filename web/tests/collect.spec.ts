@@ -98,6 +98,10 @@ test("bookmarks setup, schedule, progress and stop", async ({ page }, info) => {
   await page.getByRole("button", { name: "采集", exact: true }).click();
   const input = page.getByLabel("X Cookie");
   await expect(input).toBeVisible();
+  const help = page.getByText("如何获取 Cookie？多久换一次？");
+  await help.click();
+  await expect(page.getByText("auth_token=A; ct0=B")).toBeVisible();
+  await help.click();
   await expect(
     page.getByLabel("保存到本地媒体源").getByRole("option"),
   ).toHaveCount(1);

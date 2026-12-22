@@ -552,6 +552,19 @@ export default function Collect({ sources, notify, navigate }: Props) {
                           }
                         />
                       </label>
+                      {(provider.id === "x" || likes) && (
+                        <details className="x-cookie-help">
+                          <summary>如何获取 Cookie？多久换一次？</summary>
+                          <ol>
+                            <li>用电脑上的 Chrome 或 Edge 登录 x.com，按 F12。</li>
+                            <li>打开「应用程序（Application）」→「存储」→「Cookie」→ https://x.com。</li>
+                            <li>复制 auth_token 和 ct0 的值，替换下方示例中的 A 和 B，整行粘贴到上方输入框。</li>
+                          </ol>
+                          <code>auth_token=A; ct0=B</code>
+                          <p>保存后点「测试连接」。连接正常就不用定期更换。退出该会话或提示登录失效时，重新登录并更新这两个值。</p>
+                          <p>Cookie 可用于登录，请勿分享或截图。</p>
+                        </details>
+                      )}
                       <p>
                         凭证加密保存在服务端。仅采集有权保存的内容。非官方访问可能触发账号限制。
                       </p>
